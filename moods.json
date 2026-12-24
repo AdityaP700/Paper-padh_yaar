@@ -7,7 +7,8 @@
   "temperature": 0.6,
   "loudness": 1.0,
   "earcon": "soft tick",
-  "sample": "Arre, this one is simple. Listen."
+  "sample": "अरे, this one is simple. Listen.",
+  "tagged": "<happy>अरे, this one is simple. Listen."
  },
  {
   "id": "curious",
@@ -17,7 +18,8 @@
   "temperature": 0.7,
   "loudness": 1.0,
   "earcon": "rising pluck",
-  "sample": "Hmm, what are they trying here?"
+  "sample": "Hmm, what are they trying here?",
+  "tagged": "<confused>Hmm, what are they trying here?"
  },
  {
   "id": "wow",
@@ -27,7 +29,8 @@
   "temperature": 0.9,
   "loudness": 1.1,
   "earcon": "chime",
-  "sample": "Wait. THIS is the whole paper."
+  "sample": "Wait. This is the whole paper!",
+  "tagged": "<happy>Wait. This is the whole paper!"
  },
  {
   "id": "trick",
@@ -37,7 +40,8 @@
   "temperature": 0.8,
   "loudness": 1.0,
   "earcon": "snap",
-  "sample": "See the jugaad? So clever."
+  "sample": "See the जुगाड़? So clever.",
+  "tagged": "<happy>See the जुगाड़? [LAUGH] So clever."
  },
  {
   "id": "ruko",
@@ -47,7 +51,8 @@
   "temperature": 0.6,
   "loudness": 1.0,
   "earcon": "two taps",
-  "sample": "Ek second. Slowly."
+  "sample": "एक second. Slowly.",
+  "tagged": "एक second. Slowly."
  },
  {
   "id": "arre_yaar",
@@ -57,7 +62,8 @@
   "temperature": 0.8,
   "loudness": 1.0,
   "earcon": "sigh",
-  "sample": "Arre yaar, yeh kya likh diya."
+  "sample": "अरे यार, ये क्या लिख दिया।",
+  "tagged": "[SIGH] अरे यार, ये क्या लिख दिया।"
  },
  {
   "id": "scream",
@@ -67,7 +73,8 @@
   "temperature": 1.0,
   "loudness": 1.3,
   "earcon": "drum hit",
-  "sample": "NAHI! Not this one! ... Okay. Breathe."
+  "sample": "नहीं! Not this one! ... Okay. Breathe.",
+  "tagged": "<shout>नहीं! Not this one!</shout> ... Okay. [SIGH] Breathe."
  },
  {
   "id": "grind",
@@ -77,7 +84,8 @@
   "temperature": 0.4,
   "loudness": 0.9,
   "earcon": "slow clock",
-  "sample": "Step three of seven. Stay with me."
+  "sample": "Step three of seven. Stay with me.",
+  "tagged": "Step three of seven. Stay with me."
  },
  {
   "id": "plot_twist",
@@ -87,7 +95,8 @@
   "temperature": 0.9,
   "loudness": 1.1,
   "earcon": "record scratch",
-  "sample": "And the smaller model WINS. What?"
+  "sample": "And the smaller model wins! What?",
+  "tagged": "<happy>And the smaller model wins! <confused>What?"
  },
  {
   "id": "doubt",
@@ -97,7 +106,8 @@
   "temperature": 0.7,
   "loudness": 1.0,
   "earcon": "raised-eyebrow note",
-  "sample": "State of the art, they say. Let us check."
+  "sample": "State of the art, they say. Let us check.",
+  "tagged": "<confused>State of the art, they say. Let us check."
  },
  {
   "id": "commentary",
@@ -107,7 +117,8 @@
   "temperature": 0.8,
   "loudness": 1.2,
   "earcon": "crowd",
-  "sample": "And our method takes the lead!"
+  "sample": "And our method takes the lead!",
+  "tagged": "<shout>And our method takes the lead!"
  },
  {
   "id": "oops",
@@ -117,7 +128,8 @@
   "temperature": 0.6,
   "loudness": 0.9,
   "earcon": "deflating tone",
-  "sample": "This did not work. Happens."
+  "sample": "This did not work. Happens.",
+  "tagged": "<sad>This did not work. [SIGH] Happens."
  },
  {
   "id": "honest",
@@ -127,7 +139,8 @@
   "temperature": 0.4,
   "loudness": 0.9,
   "earcon": "low note",
-  "sample": "Now the part they are honest about."
+  "sample": "Now the part they are honest about.",
+  "tagged": "<sad>Now the part they are honest about."
  },
  {
   "id": "whisper",
@@ -137,7 +150,8 @@
   "temperature": 0.5,
   "loudness": 0.6,
   "earcon": "hush",
-  "sample": "Psst. They hid this in the appendix."
+  "sample": "Psst. They hid this in the appendix.",
+  "tagged": "<whisper>Psst. They hid this in the appendix."
  },
  {
   "id": "confused",
@@ -147,7 +161,8 @@
   "temperature": 0.7,
   "loudness": 1.0,
   "earcon": "wobble",
-  "sample": "Honestly, even I am not sure what they mean."
+  "sample": "Honestly, even I am not sure what they mean.",
+  "tagged": "<confused>Honestly, even I am not sure what they mean."
  },
  {
   "id": "yawn",
@@ -157,7 +172,8 @@
   "temperature": 0.5,
   "loudness": 0.9,
   "earcon": "yawn",
-  "sample": "Who did what before. Quickly."
+  "sample": "Who did what before. Quickly.",
+  "tagged": "[SIGH] Who did what before. Quickly."
  },
  {
   "id": "recap",
@@ -167,7 +183,8 @@
   "temperature": 0.5,
   "loudness": 1.0,
   "earcon": "bell",
-  "sample": "So far: three things."
+  "sample": "So far: three things.",
+  "tagged": "So far: three things."
  },
  {
   "id": "proud",
@@ -177,6 +194,7 @@
   "temperature": 0.8,
   "loudness": 1.0,
   "earcon": "small fanfare",
-  "sample": "You just finished a research paper."
+  "sample": "You just finished a research paper.",
+  "tagged": "<happy>You just finished a research paper."
  }
 ]

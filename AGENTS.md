@@ -38,6 +38,8 @@ Built for the Sarvam Year-End Hackathon. It closes 12 AM IST, 30 December 2026
   commits, README or logs. In public text call it "Sarvam's latest TTS model".
   The beta model id, if used, goes only in `.env`.
 - Credits are limited. Never call a paid API twice for the same input. Tests use saved samples.
+- Every spoken line follows `docs/hinglish-style.md` (Hindi in Devanagari, English in Latin
+  letters) and passes `app/hinglish.py` before it goes to TTS.
 - Never invent content that is not in the paper. Examples are allowed, and are spoken as
   "here is my example". If a chunk is unclear, say so.
 - Accessibility is a feature, not polish: full keyboard use, visible focus, correct ARIA labels,

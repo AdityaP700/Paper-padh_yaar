@@ -5,9 +5,10 @@ Usage:
     python scripts/voice_test.py --only chill wow
     python scripts/voice_test.py --speaker ishita_enhi_companion
     python scripts/voice_test.py --dry-run       # show requests, call nothing
+    python scripts/voice_test.py --model <id> --tags --label expressive   # tagged lines
 
 Audio is cached by a hash of the exact request body, so a second run never pays again.
-Output: data/voice_test/<label>/<mood>.wav, plus listen.html and listening_sheet.md.
+Output: data/voice_test/<speaker>_<language>/<mood>.wav, plus listen.html and listening_sheet.md.
 """
 
 import argparse
@@ -23,6 +24,8 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from app.hinglish import problems  # noqa: E402
 TTS_URL = "https://api.sarvam.ai/text-to-speech"
 CACHE = ROOT / "data" / "_cache" / "tts"
 LOUDNESS_CAP = 1.5  # hard cap for listener safety, below the API maximum of 2.5
@@ -45,9 +48,9 @@ def clamp(name, value):
     return max(lo, min(hi, value))
 
 
-def body_for(mood, model, speaker, language):
+def body_for(mood, model, speaker, language, tags=False):
     return {
-        "text": mood["sample"],
+        "text": mood["tagged"] if tags else mood["sample"],
         "language_code": language,
         "model": model,
         "speaker": speaker,
@@ -100,7 +103,7 @@ def write_sheets(out, moods, rows, speaker, language):
     cards = "\n".join(
         f"""<section><h2>{i}. {html.escape(m['id'])}</h2>
 <p>When: {html.escape(m['when'])}. Earcon (later): {html.escape(m['earcon'])}.</p>
-<p lang="en">&ldquo;{html.escape(m['sample'])}&rdquo;</p>
+<p lang="en">&ldquo;{html.escape(b['text'])}&rdquo;</p>
 <p>pace {b['pace']}, pitch {b['pitch']}, loudness {b['loudness']}, temperature {b['temperature']}</p>
 <audio controls preload="none" src="{html.escape(m['id'])}.wav" aria-label="Sample for mood {html.escape(m['id'])}"></audio>
 </section>"""
@@ -125,15 +128,48 @@ audio {{ width:100%; }}
 """, encoding="utf-8")
 
     sheet = out / "listening_sheet.md"
-    if not sheet.exists():  # never overwrite marks a human already made
-        lines = [
-            f"# Listening sheet: {speaker}, {language}", "",
-            "For each mood, write y if it sounds clearly different from a plain read, n if not, ~ if slightly.",
-            "Add a note when it sounds wrong (robotic, clipped, too loud, mispronounced).", "",
-            "| # | Mood | Sounds different? | Note |", "|---|---|---|---|",
-        ]
-        lines += [f"| {i} | {m['id']} |  |  |" for i, m in enumerate(moods, 1)]
-        sheet.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    # Never overwrite marks a human already made: only append rows for moods not listed yet.
+    text = sheet.read_text(encoding="utf-8") if sheet.exists() else "\n".join([
+        f"# Listening sheet: {speaker}, {language}", "",
+        "For each mood, write y if it sounds clearly different from a plain read, n if not, ~ if slightly.",
+        "Add a note when it sounds wrong (robotic, clipped, too loud, mispronounced).", "",
+        "| # | Mood | Sounds different? | Note |", "|---|---|---|---|",
+    ]) + "\n"
+    for i, m in enumerate(moods, 1):
+        if f"| {m['id']} |" not in text:
+            text += f"| {i} | {m['id']} |  |  |\n"
+    sheet.write_text(text, encoding="utf-8")
+
+
+def write_index(root, moods):
+    """One page comparing every voice folder, mood by mood."""
+    runs = sorted(d.name for d in root.iterdir() if d.is_dir())
+    head = "".join(f"<th scope='col'>{html.escape(r)}</th>" for r in runs)
+    body = ""
+    for m in moods:
+        cells = "".join(
+            f"<td><audio controls preload='none' src='{html.escape(r)}/{m['id']}.wav' "
+            f"aria-label='{html.escape(m['id'])}, {html.escape(r)}'></audio></td>"
+            if (root / r / f"{m['id']}.wav").exists() else "<td>not made</td>"
+            for r in runs
+        )
+        body += f"<tr><th scope='row'>{html.escape(m['id'])}<br><small>{html.escape(m['when'])}</small></th>{cells}</tr>\n"
+    (root / "index.html").write_text(f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voice comparison</title>
+<style>
+:root {{ color-scheme: light dark; --bg:#fff; --fg:#111; --line:#bbb; }}
+@media (prefers-color-scheme: dark) {{ :root {{ --bg:#111; --fg:#f2f2f2; --line:#555; }} }}
+body {{ background:var(--bg); color:var(--fg); font:1rem/1.4 system-ui,sans-serif; margin:0; padding:1rem; }}
+table {{ border-collapse:collapse; }} th, td {{ border:1px solid var(--line); padding:.4rem; text-align:left; vertical-align:top; }}
+audio {{ width:14rem; }} :focus-visible {{ outline:3px solid #f5a623; outline-offset:2px; }}
+</style></head><body>
+<h1>Voice comparison</h1>
+<p>Each row is a mood, each column a voice run. Mark results in each run's listening_sheet.md.</p>
+<div style="overflow-x:auto"><table><thead><tr><th scope="col">Mood</th>{head}</tr></thead><tbody>
+{body}</tbody></table></div>
+</body></html>
+""", encoding="utf-8")
 
 
 def main():
@@ -142,19 +178,23 @@ def main():
     ap.add_argument("--model", default=os.environ.get("SARVAM_TTS_MODEL", "bulbul:v4-flash"))
     ap.add_argument("--speaker", default=os.environ.get("SARVAM_TTS_SPEAKER", "aparna_en_companion"))
     ap.add_argument("--language", default=os.environ.get("SARVAM_TTS_LANGUAGE", "en-IN"))
-    ap.add_argument("--label", help="output folder name (default: the speaker)")
+    ap.add_argument("--label", help="output folder name (default: speaker_language)")
     ap.add_argument("--only", nargs="*", help="mood ids to run")
+    ap.add_argument("--tags", action="store_true", help="send the tagged line (for the expressive model)")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
-    moods = json.loads((ROOT / "moods.json").read_text(encoding="utf-8"))
+    all_moods = moods = json.loads((ROOT / "moods.json").read_text(encoding="utf-8"))
     if args.only:
         unknown = set(args.only) - {m["id"] for m in moods}
         if unknown:
             raise SystemExit(f"Unknown mood ids: {', '.join(sorted(unknown))}")
         moods = [m for m in moods if m["id"] in args.only]
 
-    rows = [body_for(m, args.model, args.speaker, args.language) for m in moods]
+    for m in moods:
+        for p in problems(m["tagged"] if args.tags else m["sample"]):
+            print(f"style ({m['id']}): {p}")
+    rows = [body_for(m, args.model, args.speaker, args.language, args.tags) for m in moods]
     if args.dry_run:
         for b in rows:
             print(json.dumps(b, ensure_ascii=False))
@@ -164,7 +204,7 @@ def main():
     if not key:
         raise SystemExit("SARVAM_API_KEY is not set. Copy .env.example to .env and add your key.")
 
-    out = ROOT / "data" / "voice_test" / (args.label or args.speaker)
+    out = ROOT / "data" / "voice_test" / (args.label or f"{args.speaker}_{args.language}")
     out.mkdir(parents=True, exist_ok=True)
     log = []
     for m, b in zip(moods, rows):
@@ -179,8 +219,12 @@ def main():
         warned = [e for e in log if e.get("warnings")]
         for e in warned:
             print(f"warning ({e['request_id']}): {e['warnings']}")
-    write_sheets(out, moods, rows, args.speaker, args.language)
-    print(f"\nListen: {out / 'listen.html'}\nMark:   {out / 'listening_sheet.md'}")
+    done = [m for m in all_moods if (out / f"{m['id']}.wav").exists()]
+    write_sheets(out, done, [body_for(m, args.model, args.speaker, args.language, args.tags) for m in done],
+                 args.speaker, args.language)
+    write_index(out.parent, all_moods)
+    print(f"\nCompare: {out.parent / 'index.html'}")
+    print(f"Listen: {out / 'listen.html'}\nMark:   {out / 'listening_sheet.md'}")
 
 
 if __name__ == "__main__":
