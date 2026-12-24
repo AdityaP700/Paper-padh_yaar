@@ -1,0 +1,182 @@
+[
+ {
+  "id": "chill",
+  "when": "easy idea",
+  "pace": 1.1,
+  "pitch": 0.0,
+  "temperature": 0.6,
+  "loudness": 1.0,
+  "earcon": "soft tick",
+  "sample": "Arre, this one is simple. Listen."
+ },
+ {
+  "id": "curious",
+  "when": "a new idea arrives",
+  "pace": 1.05,
+  "pitch": 0.05,
+  "temperature": 0.7,
+  "loudness": 1.0,
+  "earcon": "rising pluck",
+  "sample": "Hmm, what are they trying here?"
+ },
+ {
+  "id": "wow",
+  "when": "the big idea of the paper",
+  "pace": 0.95,
+  "pitch": 0.1,
+  "temperature": 0.9,
+  "loudness": 1.1,
+  "earcon": "chime",
+  "sample": "Wait. THIS is the whole paper."
+ },
+ {
+  "id": "trick",
+  "when": "a clever shortcut",
+  "pace": 1.05,
+  "pitch": 0.08,
+  "temperature": 0.8,
+  "loudness": 1.0,
+  "earcon": "snap",
+  "sample": "See the jugaad? So clever."
+ },
+ {
+  "id": "ruko",
+  "when": "medium difficulty",
+  "pace": 0.9,
+  "pitch": 0.0,
+  "temperature": 0.6,
+  "loudness": 1.0,
+  "earcon": "two taps",
+  "sample": "Ek second. Slowly."
+ },
+ {
+  "id": "arre_yaar",
+  "when": "hard part",
+  "pace": 0.9,
+  "pitch": -0.08,
+  "temperature": 0.8,
+  "loudness": 1.0,
+  "earcon": "sigh",
+  "sample": "Arre yaar, yeh kya likh diya."
+ },
+ {
+  "id": "scream",
+  "when": "brutal equation",
+  "pace": 1.15,
+  "pitch": 0.2,
+  "temperature": 1.0,
+  "loudness": 1.3,
+  "earcon": "drum hit",
+  "sample": "NAHI! Not this one! ... Okay. Breathe."
+ },
+ {
+  "id": "grind",
+  "when": "long proof or derivation",
+  "pace": 0.85,
+  "pitch": -0.05,
+  "temperature": 0.4,
+  "loudness": 0.9,
+  "earcon": "slow clock",
+  "sample": "Step three of seven. Stay with me."
+ },
+ {
+  "id": "plot_twist",
+  "when": "surprising result",
+  "pace": 0.95,
+  "pitch": 0.12,
+  "temperature": 0.9,
+  "loudness": 1.1,
+  "earcon": "record scratch",
+  "sample": "And the smaller model WINS. What?"
+ },
+ {
+  "id": "doubt",
+  "when": "a very big claim",
+  "pace": 0.95,
+  "pitch": -0.05,
+  "temperature": 0.7,
+  "loudness": 1.0,
+  "earcon": "raised-eyebrow note",
+  "sample": "State of the art, they say. Let us check."
+ },
+ {
+  "id": "commentary",
+  "when": "results tables",
+  "pace": 1.25,
+  "pitch": 0.1,
+  "temperature": 0.8,
+  "loudness": 1.2,
+  "earcon": "crowd",
+  "sample": "And our method takes the lead!"
+ },
+ {
+  "id": "oops",
+  "when": "a failed experiment",
+  "pace": 0.95,
+  "pitch": -0.1,
+  "temperature": 0.6,
+  "loudness": 0.9,
+  "earcon": "deflating tone",
+  "sample": "This did not work. Happens."
+ },
+ {
+  "id": "honest",
+  "when": "limitations",
+  "pace": 0.9,
+  "pitch": -0.1,
+  "temperature": 0.4,
+  "loudness": 0.9,
+  "earcon": "low note",
+  "sample": "Now the part they are honest about."
+ },
+ {
+  "id": "whisper",
+  "when": "hidden detail in a footnote or appendix",
+  "pace": 0.9,
+  "pitch": -0.05,
+  "temperature": 0.5,
+  "loudness": 0.6,
+  "earcon": "hush",
+  "sample": "Psst. They hid this in the appendix."
+ },
+ {
+  "id": "confused",
+  "when": "the paper itself is unclear",
+  "pace": 0.9,
+  "pitch": 0.0,
+  "temperature": 0.7,
+  "loudness": 1.0,
+  "earcon": "wobble",
+  "sample": "Honestly, even I am not sure what they mean."
+ },
+ {
+  "id": "yawn",
+  "when": "setup details and related work",
+  "pace": 1.2,
+  "pitch": -0.08,
+  "temperature": 0.5,
+  "loudness": 0.9,
+  "earcon": "yawn",
+  "sample": "Who did what before. Quickly."
+ },
+ {
+  "id": "recap",
+  "when": "end of a section",
+  "pace": 1.0,
+  "pitch": 0.0,
+  "temperature": 0.5,
+  "loudness": 1.0,
+  "earcon": "bell",
+  "sample": "So far: three things."
+ },
+ {
+  "id": "proud",
+  "when": "end of the paper",
+  "pace": 0.95,
+  "pitch": 0.05,
+  "temperature": 0.8,
+  "loudness": 1.0,
+  "earcon": "small fanfare",
+  "sample": "You just finished a research paper."
+ }
+]
