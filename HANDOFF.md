@@ -22,3 +22,9 @@ Write below: what you were doing, the file, the exact input, what you expected, 
 - 2026-12-25, Claude Code, parse quality (task 2). Same paper, page 15. Document AI dropped the
   Figure 5 caption completely. Fixed: `parse.recover_captions` takes missing "Figure N:" and
   "Table N:" captions from the PDF text layer and marks them `source: pdf_text_layer`.
+- 2026-12-25, Claude Code, script stage. Paper: Attention, chunk c055 (Table 2, the main results
+  table). Input: the table HTML plus caption, prompt v6. Expected: a short script. What happened:
+  sarvam-105b spends its whole token budget reasoning and returns no content (finish_reason
+  length) on all three attempts, at reasoning medium, low, and low with 16,000 tokens. Sending
+  reasoning_effort null did not stop it reasoning (5,660 reasoning tokens in one test). The chunk
+  is flagged and not spoken. Next idea: send the table as plain text rows instead of HTML.

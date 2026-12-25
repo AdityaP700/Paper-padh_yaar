@@ -88,3 +88,24 @@ def chat(messages, model=None, temperature=0.4, max_tokens=8000, reasoning_effor
             raise RuntimeError(f"Chat reply was cut off or empty (finish_reason={choice.get('finish_reason')})")
         path.write_text(json.dumps(resp, ensure_ascii=False), encoding="utf-8")
     return resp["choices"][0]["message"]["content"]
+
+
+# ---------- Text to speech ----------
+
+def tts(body):
+    """One TTS request. Returns (wav_bytes, info). info has request_id, warnings and whether it
+    came from the cache. Cached by the exact request body."""
+    import base64
+    folder = CACHE / "tts"
+    folder.mkdir(parents=True, exist_ok=True)
+    key = _hash(body)
+    path, meta = folder / f"{key}.wav", folder / f"{key}.json"
+    if path.exists():
+        info = json.loads(meta.read_text(encoding="utf-8")) if meta.exists() else {}
+        return path.read_bytes(), {**info, "cached": True}
+    resp = _request("POST", "/text-to-speech", json=body, timeout=120).json()
+    audio = base64.b64decode("".join(resp["audios"]))
+    path.write_bytes(audio)
+    info = {k: v for k, v in resp.items() if k != "audios"}
+    meta.write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
+    return audio, {**info, "cached": False}

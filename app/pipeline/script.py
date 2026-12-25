@@ -15,7 +15,7 @@ from app.config import ROOT, env, paper_dir
 from app.sarvam import chat
 from app.speakable import problems
 
-PROMPT_VERSION = 5
+PROMPT_VERSION = 6
 MOODS = json.loads((ROOT / "moods.json").read_text(encoding="utf-8"))
 
 SYSTEM = """You are a friend reading a research paper aloud to a blind student, explaining it simply.
@@ -41,7 +41,10 @@ How to write:
 - Never invent facts that are not in the text. You may add one small example to explain, but start
   it with "Here is my example:", and only if you are certain it is technically correct. A wrong
   example is worse than none. If the text is unclear or looks broken, say so honestly.
-- Numbers exactly as the paper prints them, digits are fine (28.4 BLEU).
+- Numbers exactly as the paper prints them, digits are fine (28.4 BLEU), and in the same order as
+  the paper gives them: for a table, row by row from the top, left to right in a row. Say every
+  number together with what it belongs to, such as the model name of its row. Pick only the few
+  numbers that matter; a bare list of numbers is useless to a listener.
 - Keep it under 1,800 characters. Shorter is better if the idea is small.
 
 Pick a mood for this moment from this list (id: when to use it):
@@ -115,12 +118,17 @@ def write_one(c, title, gender):
     messages = [{"role": "system", "content": system},
                 {"role": "user", "content": user_message(c, title)}]
     result, issues = None, []
-    for attempt in (1, 2):
+    for attempt in (1, 2, 3):
         try:
             try:
                 reply = chat(messages, cache_tag=f"v{PROMPT_VERSION}")
-            except RuntimeError:  # reasoning used up the token budget: answer with less thinking
-                reply = chat(messages, reasoning_effort="low", cache_tag=f"v{PROMPT_VERSION}")
+            except RuntimeError:  # reasoning used up the token budget: think less, then not at all
+                try:
+                    reply = chat(messages, reasoning_effort="low", cache_tag=f"v{PROMPT_VERSION}")
+                except RuntimeError:
+                    # sarvam-105b may still reason with effort None, so give it room instead
+                    reply = chat(messages, reasoning_effort="low", max_tokens=16000,
+                                 cache_tag=f"v{PROMPT_VERSION}")
             result = parse_reply(reply)
         except (ValueError, json.JSONDecodeError, RuntimeError) as e:
             issues = [f"No usable reply: {e}"]
@@ -132,7 +140,7 @@ def write_one(c, title, gender):
             issues = problems(result.get("script", ""), source_text(c))
             if not issues:
                 break
-        if attempt == 1:  # one retry, telling the model exactly what was wrong
+        if attempt < 3:  # retry, telling the model exactly what was wrong
             messages = messages + [
                 {"role": "assistant", "content": json.dumps(result, ensure_ascii=False) if result else "(invalid)"},
                 {"role": "user", "content": "Fix these problems and reply with the corrected JSON only:\n- "
