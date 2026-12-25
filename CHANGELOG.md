@@ -3,6 +3,7 @@
 Newest first. One line per change: date, who (Antigravity, Claude Code or person), what, why.
 
 ## 2026-12-25
+- Claude Code: step 2. `parse` (Sarvam Document AI, PDF split into 10-page jobs, cached by PDF hash) and `chunk` on Attention Is All You Need: 76 chunks, 7 equations, 4 tables, 3 figures, 2 charts, 0 split words, 0 ligatures. References skipped, appendix kept as its own section.
 - Claude Code: voice test run on 4 voices (ishita and shubh code-mixed companions, aparna English companion, Sarvam's latest TTS model with tags) plus a hi-IN run of the 5 Devanagari lines. Comparison page at `data/voice_test/index.html`.
 - Claude Code: `tagged` line per mood (emotion and sound tags for the expressive model). Calm mode can play `sample`, which is the same line without tags.
 - Claude Code: Hinglish writing rules (`docs/hinglish-style.md`) and checker (`app/hinglish.py`). Mood samples rewritten in mixed script (Hindi in Devanagari, English in Latin) and ALL CAPS removed, because Sarvam documents romanised Hindi as degrading TTS quality.
