@@ -57,6 +57,30 @@ def heading_level(text):
     return m.group(1).count(".") + 1 if m else 1
 
 
+CAPTION = re.compile(r"\b((?:Figure|Table)\s+(\d+)):")
+
+
+def recover_captions(pdf_path, blocks):
+    """Document AI sometimes misses a caption. Take any missing "Figure N:" or "Table N:" caption
+    from the PDF's own text layer, and mark where it came from."""
+    have = {m.group(1) for b in blocks if b["type"] == "caption" for m in [CAPTION.match(b["text"])] if m}
+    reader = pypdf.PdfReader(pdf_path)
+    for page_no, page in enumerate(reader.pages, 1):
+        text = page.extract_text() or ""
+        for m in CAPTION.finditer(text):
+            if m.group(1) in have:
+                continue
+            raw = text[m.start():m.start() + 600].split("\n\n")[0]
+            raw = clean(" ".join(raw.split()))
+            end = raw.rfind(". ")
+            caption = raw[:end + 1] if raw.endswith(".") is False and end > 0 else raw
+            pos = max((i for i, b in enumerate(blocks) if b["page"] == page_no), default=len(blocks) - 1) + 1
+            blocks.insert(pos, {"id": f"p{page_no}-textlayer", "page": page_no, "type": "caption",
+                                "tag": "image-caption", "text": caption, "source": "pdf_text_layer"})
+            have.add(m.group(1))
+            print(f"  recovered missing caption from the PDF text layer: {caption[:70]}")
+
+
 def parse(pdf_path, paper_id):
     out = paper_dir(paper_id)
     if Path(pdf_path).resolve() != (out / "source.pdf").resolve():
@@ -101,6 +125,8 @@ def parse(pdf_path, paper_id):
                     if kind == "heading":
                         blk["level"] = heading_level(blk["text"])
                 blocks.append(blk)
+
+    recover_captions(pdf_path, blocks)
 
     # Page 1 paragraphs before the first heading are the author list.
     first_heading = next((i for i, b in enumerate(blocks) if b["type"] == "heading"), 0)

@@ -71,13 +71,14 @@ def digitise(pdf_bytes, language="en-IN", output_format="md"):
 
 # ---------- Chat ----------
 
-def chat(messages, model=None, temperature=0.4, max_tokens=6000, reasoning_effort="low"):
-    """One chat completion. Returns the reply text. Cached by the full request."""
+def chat(messages, model=None, temperature=0.4, max_tokens=8000, reasoning_effort="medium", cache_tag=None):
+    """One chat completion. Returns the reply text. Cached by the full request plus cache_tag,
+    which is never sent: bump it to get a fresh answer for the same request."""
     body = {"model": model or env("LLM_MODEL", "sarvam-105b"), "messages": messages,
             "temperature": temperature, "max_tokens": max_tokens, "reasoning_effort": reasoning_effort}
     folder = CACHE / "chat"
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{_hash(body)}.json"
+    path = folder / f"{_hash(body, cache_tag or '')}.json"
     if path.exists():
         resp = json.loads(path.read_text(encoding="utf-8"))
     else:

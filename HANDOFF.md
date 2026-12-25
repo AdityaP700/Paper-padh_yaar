@@ -14,4 +14,11 @@ Antigravity builds the app and the simple stages. Give Claude Code these, which 
 Write below: what you were doing, the file, the exact input, what you expected, what happened.
 
 ## Open items
-(none yet)
+
+- 2026-12-25, Claude Code, parse quality (task 2). Paper: Attention Is All You Need, page 6, Table 1.
+  Document AI returned the convolutional row's maximum path length as `O(ₖ(n))`. The paper prints
+  O(log_k(n)): the "log" was lost. Expected: a check that compares table cells with the PDF text layer.
+  Not fixed yet; the script for that table skips the row, so nothing wrong is spoken.
+- 2026-12-25, Claude Code, parse quality (task 2). Same paper, page 15. Document AI dropped the
+  Figure 5 caption completely. Fixed: `parse.recover_captions` takes missing "Figure N:" and
+  "Table N:" captions from the PDF text layer and marks them `source: pdf_text_layer`.
