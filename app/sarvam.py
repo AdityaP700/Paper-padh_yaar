@@ -125,3 +125,18 @@ def transcribe(audio, filename, mime):
                         data={"model": "saaras:v3", "mode": "codemix", "language_code": "unknown"}).json()
         path.write_text(json.dumps(resp, ensure_ascii=False), encoding="utf-8")
     return resp.get("transcript") or ""
+
+
+# ---------- Decisions (Sarvam Prism) ----------
+
+def prism(state, questions, model="sarvam-prism", cache_tag=None):
+    """One Sarvam Prism decision call (POST /v2/systemone). Cached by full request plus cache_tag."""
+    body = {"model": model, "state": state, "questions": questions}
+    folder = CACHE / "prism"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{_hash(body, cache_tag or '')}.json"
+    if path.exists():
+        return json.loads(path.read_text(encoding="utf-8"))
+    resp = _request("POST", "/v2/systemone", json=body, timeout=60).json()
+    path.write_text(json.dumps(resp, ensure_ascii=False), encoding="utf-8")
+    return resp
