@@ -151,41 +151,19 @@ body {
   transform-origin: center center;
 }
 
-.pp-fan-back {
+.pp-fan-card {
   position: absolute;
   inset: 0;
-  border-radius: var(--card-radius);
-  border: var(--card-border);
-  box-shadow: var(--card-shadow);
-  transform-origin: center 72%;
-  transform: var(--rest-transform);
-  transition: transform 220ms var(--ease-card), box-shadow 220ms var(--ease-card), opacity 220ms var(--ease-card);
-}
-
-.pp-fan-front {
-  position: relative;
-  z-index: 10;
   width: 280px;
   height: 304px;
   padding: 20px;
-  background: var(--lime);
-  --rest-transform: rotate(-1.5deg);
-  transform: var(--rest-transform);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   text-align: left;
   cursor: pointer;
-}
-
-.pp-fan-deck:hover .pp-fan-back {
-  opacity: 0.92;
-}
-
-.pp-fan-front:hover {
-  transform: translateY(-6px) rotate(0deg) scale(1.015);
-  box-shadow: var(--card-shadow-hover);
-  opacity: 1 !important;
+  transform-origin: center 75%;
+  transition: transform 220ms var(--ease-card), box-shadow 220ms var(--ease-card), opacity 220ms var(--ease-card);
 }
 
 /* Scale stage down smoothly when viewport height < 760px (e.g. 1280x720) so nothing clips */
@@ -446,7 +424,7 @@ body {
     transform: scale(0.94);
   }
 
-  .pp-fan-front {
+  .pp-fan-card {
     width: 214px;
     height: 242px;
     padding: 16px;

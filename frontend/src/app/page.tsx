@@ -1,24 +1,133 @@
 "use client";
 
-import React from "react";
+import React, { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Header } from "@/components/Header";
-import { RoughIcon } from "@/components/RoughIcons";
+import { RoughIcon, RoughIconName } from "@/components/RoughIcons";
 import { DrawnCta } from "@/components/SketchButton";
 
-const BACK_CARDS = [
-  { color: "#cfbfff", transform: "rotate(-26deg) translate(-58px, 6px)", z: 1 },
-  { color: "#a9d6ff", transform: "rotate(-19deg) translate(-42px, 0px)", z: 2 },
-  { color: "#ffe083", transform: "rotate(-12deg) translate(-26px, -4px)", z: 3 },
-  { color: "#ffb7d3", transform: "rotate(-6deg) translate(-12px, -6px)", z: 4 },
-  { color: "#a9d6ff", transform: "rotate(27deg) translate(60px, 6px)", z: 1 },
-  { color: "#cfbfff", transform: "rotate(18deg) translate(42px, 0px)", z: 2 },
-  { color: "#a5e8c4", transform: "rotate(9deg) translate(22px, -5px)", z: 5 },
+type DeckCard = {
+  id: string;
+  meta: string;
+  title: string;
+  snippet: string;
+  footerLeft: string;
+  footerRight: string;
+  color: string;
+  icon: RoughIconName;
+  href: string;
+  baseRotate: number;
+  baseX: number;
+  baseY: number;
+  depth: number;
+  z: number;
+  isFront?: boolean;
+};
+
+const DECK_CARDS: DeckCard[] = [
+  {
+    id: "s6",
+    meta: "IDEA 6 · POSITION",
+    title: "Position, the missing bit",
+    snippet: "Sine and cosine waves give every word its own seat number.",
+    footerLeft: "Idea 6",
+    footerRight: "0:48",
+    color: "#cfbfff",
+    icon: "chart",
+    href: "/read/?i=5",
+    baseRotate: -16,
+    baseX: -66,
+    baseY: 6,
+    depth: 1.35,
+    z: 1,
+  },
+  {
+    id: "s4",
+    meta: "IDEA 4 · EQUATION",
+    title: "The scary equation",
+    snippet: "Four small moves, explained without fear.",
+    footerLeft: "Idea 4",
+    footerRight: "1:08",
+    color: "#a9d6ff",
+    icon: "pencil",
+    href: "/read/?i=3",
+    baseRotate: -8,
+    baseX: -32,
+    baseY: -2,
+    depth: 0.9,
+    z: 2,
+  },
+  {
+    id: "s5",
+    meta: "IDEA 5 · HEADS",
+    title: "Eight heads, eight views",
+    snippet: "Eight friends watching eight parts of the same film.",
+    footerLeft: "Idea 5",
+    footerRight: "0:53",
+    color: "#ffb7d3",
+    icon: "book",
+    href: "/read/?i=4",
+    baseRotate: 16,
+    baseX: 66,
+    baseY: 6,
+    depth: 1.35,
+    z: 1,
+  },
+  {
+    id: "s3",
+    meta: "IDEA 3 · ATTENTION",
+    title: "Softmax, simply",
+    snippet: "Scores turned into shares that add up to one.",
+    footerLeft: "Idea 3",
+    footerRight: "0:48",
+    color: "#a5e8c4",
+    icon: "wave",
+    href: "/read/?i=2",
+    baseRotate: 8,
+    baseX: 32,
+    baseY: -2,
+    depth: 0.9,
+    z: 3,
+  },
+  {
+    id: "s1",
+    meta: "ARXIV · 1706.03762 · CS.CL",
+    title: "Attention Is All You Need",
+    snippet: "Drop recurrence. Attention alone is enough. Eight authors, one idea, and every model you use today.",
+    footerLeft: "8 ideas",
+    footerRight: "6 min",
+    color: "#d5ee84",
+    icon: "ear",
+    href: "/read/",
+    baseRotate: -1.5,
+    baseX: 0,
+    baseY: 0,
+    depth: 0.45,
+    z: 5,
+    isFront: true,
+  },
 ];
 
 export default function HomePage() {
   const router = useRouter();
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [pointer, setPointer] = useState({ x: 0, y: 0, active: false });
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const el = stageRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const nx = Math.max(-1, Math.min(1, ((e.clientX - rect.left) / rect.width) * 2 - 1));
+    const ny = Math.max(-1, Math.min(1, ((e.clientY - rect.top) / rect.height) * 2 - 1));
+    setPointer({ x: nx, y: ny, active: true });
+  };
+
+  const handlePointerLeave = () => {
+    setPointer({ x: 0, y: 0, active: false });
+    setHoveredId(null);
+  };
 
   return (
     <div className="min-h-dvh bg-[#fdf9ef] text-[#09090b] flex flex-col">
@@ -31,54 +140,74 @@ export default function HomePage() {
       />
 
       <main className="flex-1 w-full max-w-[1160px] mx-auto px-5 pt-2 pb-10 flex flex-col items-center justify-center text-center">
-        {/* Dedicated fixed-height fan stage so h1 below never overlaps */}
-        <div className="pp-fan-stage" aria-label="Featured paper card">
+        {/* Interactive 5-card cursor-reactive stage */}
+        <div
+          ref={stageRef}
+          onPointerMove={handlePointerMove}
+          onPointerLeave={handlePointerLeave}
+          className="pp-fan-stage"
+          aria-label="Interactive paper cards"
+        >
           <div className="pp-fan-deck">
-            {BACK_CARDS.map((card, i) => (
-              <div
-                key={i}
-                aria-hidden="true"
-                className="pp-fan-back pp-card-in"
-                style={
-                  {
-                    backgroundColor: card.color,
-                    zIndex: card.z,
-                    "--rest-transform": card.transform,
-                    "--i": i,
-                  } as React.CSSProperties
-                }
-              />
-            ))}
+            {DECK_CARDS.map((card, i) => {
+              const isHovered = hoveredId === card.id;
+              const spreadX = pointer.active ? pointer.x * 16 * card.depth : 0;
+              const spreadY = pointer.active ? pointer.y * 8 * card.depth : 0;
+              const spreadRot = pointer.active ? pointer.x * 5 * card.depth : 0;
 
-            <button
-              type="button"
-              onClick={() => router.push("/read/")}
-              className="pp-card pp-fan-front pp-card-in"
-              style={
-                {
-                  "--rest-transform": "rotate(-1.5deg)",
-                  "--i": BACK_CARDS.length,
-                } as React.CSSProperties
-              }
-            >
-              <RoughIcon name="ear" className="pp-card-icon" />
+              // Gently spread side cards outward when cursor is over the stage
+              const fanBoost = pointer.active && !card.isFront ? Math.sign(card.baseX) * 14 : 0;
 
-              <div>
-                <p className="pp-meta m-0">arXiv · 1706.03762 · cs.CL</p>
-                <h2 className="pp-serif pp-card-title text-[25px] sm:text-[27px] leading-[1.06] text-[#09090b] mt-2 mb-0">
-                  Attention Is All You Need
-                </h2>
-                <hr className="border-0 border-t border-[#09090b]/15 my-3.5" />
-                <p className="text-[12.5px] sm:text-[13px] leading-[1.48] text-[#09090b]/80 m-0">
-                  Drop recurrence. Attention alone is enough. Eight authors, one idea, and every model you use today.
-                </p>
-              </div>
+              const tx = card.baseX + fanBoost + spreadX;
+              const ty = card.baseY + spreadY + (isHovered ? -14 : 0);
+              const rot = isHovered ? 0 : card.baseRotate + spreadRot;
+              const scale = isHovered ? 1.03 : 1;
+              const dimOthers = hoveredId !== null && !isHovered;
 
-              <div className="flex items-center justify-between text-[11px] text-[#09090b]/60 pt-3">
-                <span>3 ideas</span>
-                <span>6 min</span>
-              </div>
-            </button>
+              return (
+                <button
+                  key={card.id}
+                  type="button"
+                  onMouseEnter={() => setHoveredId(card.id)}
+                  onMouseLeave={() => setHoveredId(null)}
+                  onFocus={() => setHoveredId(card.id)}
+                  onBlur={() => setHoveredId(null)}
+                  onClick={() => router.push(card.href)}
+                  className="pp-card pp-fan-card pp-card-in"
+                  style={
+                    {
+                      backgroundColor: card.color,
+                      zIndex: isHovered ? 20 : card.z,
+                      opacity: dimOthers ? 0.92 : 1,
+                      boxShadow: isHovered
+                        ? "0 22px 40px rgba(9, 9, 11, 0.16)"
+                        : "0 14px 26px rgba(9, 9, 11, 0.12)",
+                      transform: `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) rotate(${rot.toFixed(1)}deg) scale(${scale})`,
+                      "--rest-transform": `translate(${card.baseX}px, ${card.baseY}px) rotate(${card.baseRotate}deg)`,
+                      "--i": i,
+                    } as React.CSSProperties
+                  }
+                >
+                  <RoughIcon name={card.icon} className="pp-card-icon" />
+
+                  <div>
+                    <p className="pp-meta m-0">{card.meta}</p>
+                    <h2 className="pp-serif pp-card-title text-[24px] sm:text-[26px] leading-[1.06] text-[#09090b] mt-2 mb-0">
+                      {card.title}
+                    </h2>
+                    <hr className="border-0 border-t border-[#09090b]/15 my-3.5" />
+                    <p className="text-[12.5px] sm:text-[13px] leading-[1.48] text-[#09090b]/80 m-0">
+                      {card.snippet}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center justify-between text-[11px] text-[#09090b]/60 pt-3 w-full">
+                    <span>{card.footerLeft}</span>
+                    <span>{card.footerRight}</span>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </div>
 
