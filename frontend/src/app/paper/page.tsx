@@ -1,182 +1,165 @@
 "use client";
 
-import React, { Suspense, useEffect, useMemo, useState } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { Header } from "@/components/Header";
-import { CheckMarkDoodle, OpenBookDoodle } from "@/components/Doodles";
-import { SketchButton } from "@/components/SketchButton";
-import {
-  formatTime,
-  loadPaperBundle,
-  PaperData,
-  PeaksData,
-  readProgress,
-  writeProgress,
-} from "@/lib/audio";
+import { RoughIcon, RoughIconName } from "@/components/RoughIcons";
 
-function PaperPageInner() {
+type LibraryPaper = {
+  id: string;
+  meta: string;
+  title: string;
+  peek: string;
+  leftFooter: string;
+  rightFooter: string;
+  progress: number; // 0..1
+  color: string;
+  rotate: string;
+  offsetTop: string;
+  icon: RoughIconName;
+  href: string | null;
+};
+
+const LIBRARY_PAPERS: LibraryPaper[] = [
+  {
+    id: "attention",
+    meta: "ARXIV · 1706.03762",
+    title: "Attention Is All You Need",
+    peek: "Recurrence hata, attention laao.",
+    leftFooter: "3 / 3 ideas",
+    rightFooter: "done",
+    progress: 1,
+    color: "#d5ee84",
+    rotate: "-2deg",
+    offsetTop: "0px",
+    icon: "ear",
+    href: "/read/",
+  },
+  {
+    id: "lora",
+    meta: "ARXIV · 2106.09685",
+    title: "LoRA",
+    peek: "Model freeze karo, chhota delta seekho.",
+    leftFooter: "2 / 4 ideas",
+    rightFooter: "4 min left",
+    progress: 0.5,
+    color: "#a9d6ff",
+    rotate: "1.2deg",
+    offsetTop: "20px",
+    icon: "pencil",
+    href: "/read/?i=1",
+  },
+  {
+    id: "cot",
+    meta: "ARXIV · 2201.11903",
+    title: "Chain-of-Thought",
+    peek: "Pehle steps likhwao, phir jawab.",
+    leftFooter: "0 / 5 ideas",
+    rightFooter: "9 min",
+    progress: 0,
+    color: "#ffb7d3",
+    rotate: "-1deg",
+    offsetTop: "-6px",
+    icon: "chart",
+    href: "/read/?i=2",
+  },
+];
+
+export default function LibraryPage() {
   const router = useRouter();
-  const params = useSearchParams();
-  const mode = params.get("p") === "full" ? "full" : "story";
-
-  const [paper, setPaper] = useState<PaperData | null>(null);
-  const [peaks, setPeaks] = useState<PeaksData | null>(null);
-  const [currentIdx, setCurrentIdx] = useState(0);
-  const [floodIdx, setFloodIdx] = useState<number | null>(null);
-  const [floodOrigin, setFloodOrigin] = useState({ x: "14%", y: "50%" });
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let alive = true;
-    loadPaperBundle(mode)
-      .then((b) => {
-        if (!alive) return;
-        setPaper(b.paper);
-        setPeaks(b.peaks);
-        const prog = readProgress(b.paper.id);
-        const clamped = Math.max(0, Math.min(b.paper.pieces.length - 1, prog.i));
-        setCurrentIdx(clamped);
-      })
-      .catch((e) => {
-        if (alive) setError(String(e));
-      });
-    return () => {
-      alive = false;
-    };
-  }, [mode]);
-
-  const totalSec = useMemo(() => {
-    if (!paper || !peaks) return 0;
-    return paper.pieces.reduce((sum, p) => sum + (p.audio ? peaks.durations[p.audio] || 0 : 0), 0);
-  }, [paper, peaks]);
-
-  const handleSelectRow = (idx: number, e: React.MouseEvent<HTMLButtonElement>) => {
-    if (!paper) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = `${Math.round(((e.clientX - rect.left) / Math.max(1, rect.width)) * 100)}%`;
-    const y = `${Math.round(((e.clientY - rect.top) / Math.max(1, rect.height)) * 100)}%`;
-    setFloodOrigin({ x, y });
-    setFloodIdx(idx);
-    setCurrentIdx(idx);
-    const prev = readProgress(paper.id);
-    writeProgress(paper.id, { ...prev, i: idx });
-    const q = mode === "full" ? `?p=full&i=${idx}` : `?i=${idx}`;
-    setTimeout(() => router.push(`/read/${q}`), 220);
-  };
-
-  const continueQuery = mode === "full" ? `?p=full&i=${currentIdx}` : `?i=${currentIdx}`;
-  const switchHref = mode === "full" ? "/paper/" : "/paper/?p=full";
+  const [notice, setNotice] = useState("");
 
   return (
-    <div className="min-h-dvh bg-white text-[#09090b] flex flex-col">
+    <div className="min-h-dvh bg-[#fdf9ef] text-[#09090b] flex flex-col">
       <Header
         right={
-          <div className="flex items-center gap-4">
-            <Link href={switchHref} className="text-[#55555c] hover:text-[#09090b] transition-colors">
-              {mode === "full" ? "5 minute version" : "Full paper (45m)"}
-            </Link>
-            <Link href={`/read/${continueQuery}`} className="text-[#09090b] font-medium hover:opacity-70">
-              Reading now
-            </Link>
-          </div>
+          <Link href="/paper/" className="text-[#55555c] hover:text-[#09090b] transition-colors">
+            All ideas
+          </Link>
         }
       />
 
-      <main className="flex-1 w-full max-w-[960px] mx-auto px-4 sm:px-8 pt-2 pb-16">
-        <section className="pp-sheet pp-sheet-enter bg-[#a9d6ff] px-6 py-8 sm:px-12 sm:py-11">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <h1
-                className="pp-serif text-[#09090b] m-0"
-                style={{ fontSize: "clamp(34px, 4.8vw, 54px)" }}
-              >
-                {paper ? paper.title.replace(/, the 5 minute version$/i, "") : "Attention Is All You Need"}
-              </h1>
-              <p className="mt-3 text-[13px] text-[#09090b]/70 pp-ui-label tabular-nums">
-                {paper
-                  ? `${paper.pieces.length} ideas · ${formatTime(totalSec)} · heard ${currentIdx} of ${paper.pieces.length}`
-                  : "Loading ideas…"}
-              </p>
-            </div>
-            <OpenBookDoodle size={62} delayIndex={0} />
-          </div>
+      <main className="flex-1 w-full max-w-[1120px] mx-auto px-5 sm:px-8 pt-10 sm:pt-14 pb-16">
+        <h1
+          className="pp-serif text-[#09090b] m-0"
+          style={{ fontSize: "clamp(34px, 4vw, 48px)", letterSpacing: "-0.03em" }}
+        >
+          All ideas
+        </h1>
+        <p className="mt-2.5 text-[15px] text-[#55555c] m-0">
+          4 papers, 14 ideas, sab tumhare pace pe.
+        </p>
 
-          <div className="mt-6">
-            <SketchButton
-              onClick={() => router.push(`/read/${continueQuery}`)}
-              className="px-5"
+        <section className="pp-library-grid" aria-label="Paper library">
+          {LIBRARY_PAPERS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                if (item.href) router.push(item.href);
+              }}
+              className="pp-card pp-lib-card"
+              style={{
+                backgroundColor: item.color,
+                transform: `rotate(${item.rotate})`,
+                marginTop: item.offsetTop,
+              }}
             >
-              {currentIdx > 0 ? `Continue at idea ${currentIdx + 1}` : "Start at idea 1"}
-            </SketchButton>
-          </div>
+              <RoughIcon name={item.icon} className="pp-card-icon" />
 
-          {error && <p className="mt-6 text-[14px] text-[#09090b]">{error}</p>}
+              <div>
+                <p className="pp-meta m-0">{item.meta}</p>
+                <h2 className="pp-serif pp-card-title text-[23px] leading-[1.08] text-[#09090b] mt-2 mb-0">
+                  {item.title}
+                </h2>
+                <p className="mt-4 text-[13px] leading-[1.45] text-[#09090b]/75 m-0">
+                  {item.peek}
+                </p>
+              </div>
 
-          <div className="mt-8 border-t border-[#09090b]/12" role="list" aria-label="Paper ideas">
-            {paper?.pieces.map((piece, idx) => {
-              const isActive = idx === currentIdx;
-              const isFlooding = idx === floodIdx;
-              const isHeard = idx < currentIdx;
-              const dur = piece.audio && peaks ? peaks.durations[piece.audio] : 0;
+              <div className="pt-5 w-full">
+                <div className="flex items-center justify-between text-[11px] text-[#09090b]/65 mb-2">
+                  <span>{item.leftFooter}</span>
+                  <span>{item.rightFooter}</span>
+                </div>
+                <div className="h-[3px] w-full rounded-full bg-[#09090b]/15 overflow-hidden">
+                  <div
+                    className="h-full bg-[#09090b] rounded-full"
+                    style={{ width: `${Math.round(item.progress * 100)}%` }}
+                  />
+                </div>
+              </div>
+            </button>
+          ))}
 
-              return (
-                <button
-                  key={piece.id}
-                  type="button"
-                  role="listitem"
-                  aria-current={isActive ? "step" : undefined}
-                  onClick={(e) => handleSelectRow(idx, e)}
-                  className={`pp-choice-row ${isActive ? "pp-choice-row-active" : ""}`}
-                  style={
-                    {
-                      "--n": Math.min(idx, 12),
-                      "--ink-x": floodOrigin.x,
-                      "--ink-y": floodOrigin.y,
-                    } as React.CSSProperties
-                  }
-                >
-                  {isFlooding && <span className="pp-choice-row-flood" aria-hidden="true" />}
-                  <div className="relative z-10 flex items-baseline gap-4 pr-4 min-w-0">
-                    <span
-                      className={`text-[13px] tabular-nums w-6 shrink-0 ${
-                        isActive ? "text-white/75" : "text-[#09090b]/55"
-                      }`}
-                    >
-                      {idx + 1}
-                    </span>
-                    <span
-                      className={`pp-serif text-[20px] truncate ${
-                        isActive ? "text-white" : isHeard ? "text-[#09090b]/52" : "text-[#09090b]"
-                      }`}
-                    >
-                      {piece.section}
-                    </span>
-                  </div>
-                  <div className="relative z-10 flex items-center gap-3 shrink-0">
-                    <span
-                      className={`text-[13px] tabular-nums ${
-                        isActive ? "text-white/80" : "text-[#09090b]/55"
-                      }`}
-                    >
-                      {dur ? formatTime(dur) : ""}
-                    </span>
-                    {isActive && <CheckMarkDoodle className="text-white" />}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+          {/* Fourth tile: dashed "Naya paper daalo" */}
+          <button
+            type="button"
+            onClick={() =>
+              setNotice("Read-only preview: Attention Is All You Need is ready to listen now.")
+            }
+            className="pp-lib-dashed"
+            style={{ transform: "rotate(2deg)", marginTop: "10px" }}
+          >
+            <span className="w-10 h-10 rounded-full bg-[#09090b] text-[#fdf9ef] inline-flex items-center justify-center text-[22px] leading-none">
+              +
+            </span>
+            <span className="text-[13px] text-[#55555c] font-medium">
+              Naya paper daalo
+            </span>
+          </button>
         </section>
+
+        {notice && (
+          <p role="status" className="mt-8 text-[13px] text-[#55555c]">
+            {notice}{" "}
+            <Link href="/read/" className="text-[#09090b] underline">
+              Open reader
+            </Link>
+          </p>
+        )}
       </main>
     </div>
-  );
-}
-
-export default function PaperPage() {
-  return (
-    <Suspense fallback={<div className="min-h-dvh bg-white" />}>
-      <PaperPageInner />
-    </Suspense>
   );
 }

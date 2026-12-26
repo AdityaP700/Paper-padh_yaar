@@ -4,142 +4,100 @@ import React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Header } from "@/components/Header";
-import { DrawnCta } from "@/components/SketchButton";
-import {
-  EarDoodle,
-  FlagPeakDoodle,
-  HeadphonesDoodle,
-  OpenBookDoodle,
-  PencilDoodle,
-  WaveformDoodle,
-} from "@/components/Doodles";
+import { RoughIcon } from "@/components/RoughIcons";
 
-const PILE_SHEETS = [
-  {
-    title: "Why attention exists",
-    note: "Skip the one-word-at-a-time queue.",
-    color: "#d5ee84",
-    tilt: "-3deg",
-    href: "/read/?i=0",
-    Doodle: EarDoodle,
-  },
-  {
-    title: "The scary equation",
-    note: "Four small moves, explained without fear.",
-    color: "#a9d6ff",
-    tilt: "2deg",
-    href: "/read/?i=3",
-    Doodle: PencilDoodle,
-  },
-  {
-    title: "Softmax, simply",
-    note: "Scores turned into shares that add to one.",
-    color: "#ffb7d3",
-    tilt: "-1.5deg",
-    href: "/read/?i=2",
-    Doodle: WaveformDoodle,
-  },
-  {
-    title: "Heads and why many",
-    note: "Eight friends watching eight parts of a film.",
-    color: "#a5e8c4",
-    tilt: "2.5deg",
-    href: "/read/?i=4",
-    Doodle: OpenBookDoodle,
-  },
-  {
-    title: "Position, the missing bit",
-    note: "Seat numbers made from sine and cosine waves.",
-    color: "#cfbfff",
-    tilt: "-2deg",
-    href: "/read/?i=5",
-    Doodle: FlagPeakDoodle,
-  },
-  {
-    title: "Reading your paper",
-    note: "Attention Is All You Need · 8 ideas · 5 min",
-    color: "#ffe083",
-    tilt: "0.8deg",
-    href: "/paper/",
-    Doodle: HeadphonesDoodle,
-    front: true,
-  },
+const BACK_CARDS = [
+  { color: "#cfbfff", transform: "rotate(-30deg) translate(-74px, 16px)", z: 1 },
+  { color: "#a9d6ff", transform: "rotate(-22deg) translate(-54px, 6px)", z: 2 },
+  { color: "#ffe083", transform: "rotate(-14deg) translate(-34px, -2px)", z: 3 },
+  { color: "#ffb7d3", transform: "rotate(-7deg) translate(-16px, -6px)", z: 4 },
+  { color: "#a9d6ff", transform: "rotate(31deg) translate(76px, 16px)", z: 1 },
+  { color: "#cfbfff", transform: "rotate(21deg) translate(54px, 6px)", z: 2 },
+  { color: "#a5e8c4", transform: "rotate(11deg) translate(28px, -4px)", z: 5 },
 ];
 
-export default function LandingPage() {
+export default function HomePage() {
   const router = useRouter();
 
   return (
-    <div className="min-h-dvh bg-white text-[#09090b] flex flex-col">
+    <div className="min-h-dvh bg-[#fdf9ef] text-[#09090b] flex flex-col">
       <Header
         right={
-          <Link href="/paper/" className="text-[#09090b] hover:opacity-70 transition-opacity font-medium">
+          <Link href="/paper/" className="text-[#55555c] hover:text-[#09090b] transition-colors">
             All ideas
           </Link>
         }
       />
 
-      <main className="flex-1 w-full max-w-[1160px] mx-auto px-5 sm:px-8 pt-6 pb-16 lg:pt-12 grid grid-cols-1 lg:grid-cols-[1fr_1.05fr] gap-12 lg:gap-14 items-start">
-        <section className="max-w-[460px] pt-2 lg:pt-8">
-          <h1
-            className="pp-serif text-[#09090b] m-0"
-            style={{ fontSize: "clamp(42px, 6.2vw, 70px)" }}
-          >
-            Papers that explain themselves.
-          </h1>
-          <p className="mt-6 text-[18px] leading-[1.55] text-[#55555c] max-w-[38ch]">
-            Drop a paper in. It reads it back, one idea at a time, and stops when you say samjha nahi.
-          </p>
-
-          <div className="mt-9">
-            <DrawnCta
-              label="Start with a paper"
-              onClick={() => router.push("/paper/")}
+      <main className="flex-1 w-full max-w-[1160px] mx-auto px-5 pt-6 pb-14 flex flex-col items-center justify-center text-center">
+        {/* Seven pastel cards fanned behind the front lime card */}
+        <div className="pp-fan-wrap" aria-label="Featured paper card">
+          {BACK_CARDS.map((card, i) => (
+            <div
+              key={i}
+              aria-hidden="true"
+              className="pp-fan-back"
+              style={{
+                backgroundColor: card.color,
+                transform: card.transform,
+                zIndex: card.z,
+              }}
             />
-          </div>
+          ))}
 
-          <p className="mt-4 text-[13px] text-[#55555c]">
-            No sign-up. It starts reading while you wait.
-          </p>
-        </section>
+          <button
+            type="button"
+            onClick={() => router.push("/read/")}
+            className="pp-card pp-fan-front"
+          >
+            <RoughIcon name="ear" className="pp-card-icon" />
 
-        <section aria-label="Paper ideas preview" className="w-full pt-2">
-          <div className="pp-pile">
-            {PILE_SHEETS.map((sheet, idx) => {
-              const Doodle = sheet.Doodle;
-              return (
-                <div
-                  key={sheet.title}
-                  className={`pp-wish-slot ${sheet.front ? "pp-wish-slot-front" : ""}`}
-                  style={{ "--n": idx } as React.CSSProperties}
-                >
-                  <button
-                    type="button"
-                    onClick={() => router.push(sheet.href)}
-                    className="pp-wish-sheet"
-                    style={
-                      {
-                        backgroundColor: sheet.color,
-                        "--tilt": sheet.tilt,
-                        "--n": idx,
-                      } as React.CSSProperties
-                    }
-                  >
-                    <div className="pr-3">
-                      <span className="pp-serif block text-[24px] sm:text-[28px] text-[#09090b]">
-                        {sheet.title}
-                      </span>
-                      <span className="pp-wish-note block mt-2 text-[14px] text-[#09090b]/75 leading-snug max-w-[26ch]">
-                        {sheet.note}
-                      </span>
-                    </div>
-                    <Doodle size={64} delayIndex={idx} />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </section>
+            <div>
+              <p className="pp-meta m-0">arXiv · 1706.03762 · cs.CL</p>
+              <h2 className="pp-serif pp-card-title text-[27px] leading-[1.06] text-[#09090b] mt-2.5 mb-0">
+                Attention Is All You Need
+              </h2>
+              <hr className="border-0 border-t border-[#09090b]/15 my-4" />
+              <p className="text-[13px] leading-[1.5] text-[#09090b]/80 m-0">
+                Drop recurrence. Attention alone is enough. Eight authors, one idea, and every model you use today.
+              </p>
+            </div>
+
+            <div className="flex items-center justify-between text-[11px] text-[#09090b]/60 pt-4">
+              <span>3 ideas</span>
+              <span>6 min</span>
+            </div>
+          </button>
+        </div>
+
+        {/* Hero copy */}
+        <h1
+          className="pp-serif text-[#09090b] m-0"
+          style={{
+            fontSize: "clamp(34px, 4.2vw, 54px)",
+            letterSpacing: "-0.04em",
+          }}
+        >
+          Papers that explain themselves.
+        </h1>
+
+        <p className="mt-4 text-[16px] sm:text-[17px] leading-[1.55] text-[#55555c] max-w-[44ch] mx-auto">
+          Drop a paper in. It reads it back, one idea at a time, and stops when you say samjha nahi.
+        </p>
+
+        <div className="mt-7">
+          <button
+            type="button"
+            onClick={() => router.push("/read/")}
+            className="pp-home-cta pp-serif text-[19px]"
+          >
+            Start with a paper
+          </button>
+        </div>
+
+        <p className="mt-3.5 text-[12px] text-[#55555c]/80">
+          No sign-up. It starts reading while you wait.
+        </p>
       </main>
     </div>
   );
