@@ -5,23 +5,27 @@ import Link from "next/link";
 import { RoughIcon } from "./RoughIcons";
 
 type HeaderProps = {
+  leftAction?: React.ReactNode;
   right?: React.ReactNode;
   hideRightOnMobile?: boolean;
 };
 
-export function Header({ right, hideRightOnMobile = false }: HeaderProps) {
+export function Header({ leftAction, right, hideRightOnMobile = false }: HeaderProps) {
   return (
     <header className="pp-nav">
-      <Link
-        href="/"
-        className="inline-flex items-center gap-2 text-[#09090b] no-underline hover:opacity-75 transition-opacity"
-      >
-        <RoughIcon name="doc" size={20} className="shrink-0" />
-        <span className="pp-serif text-[20px]">Paper Padh, Yaar</span>
-      </Link>
+      <div className="inline-flex items-center gap-3 min-w-0">
+        {leftAction}
+        <Link
+          href="/"
+          className="inline-flex items-center gap-2 text-[#09090b] no-underline hover:opacity-75 transition-opacity shrink-0"
+        >
+          <RoughIcon name="doc" size={20} className="shrink-0" />
+          <span className="pp-serif text-[20px]">Paper Padh, Yaar</span>
+        </Link>
+      </div>
       {right ? (
         <div
-          className={`text-[13px] text-[#55555c] ${hideRightOnMobile ? "pp-breadcrumb" : ""}`}
+          className={`text-[13px] text-[#55555c] shrink-0 ${hideRightOnMobile ? "pp-breadcrumb" : ""}`}
         >
           {right}
         </div>

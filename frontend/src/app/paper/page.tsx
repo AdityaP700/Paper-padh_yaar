@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Header } from "@/components/Header";
 import { RoughIcon, RoughIconName } from "@/components/RoughIcons";
+import { readProgress } from "@/lib/audio";
 
 type LibraryPaper = {
   id: string;
@@ -13,17 +14,17 @@ type LibraryPaper = {
   peek: string;
   leftFooter: string;
   rightFooter: string;
-  progress: number; // 0..1
+  progress: number;
   color: string;
   rotate: string;
   offsetTop: string;
   icon: RoughIconName;
-  href: string | null;
+  ready: boolean;
 };
 
 const LIBRARY_PAPERS: LibraryPaper[] = [
   {
-    id: "attention",
+    id: "attention-story",
     meta: "ARXIV · 1706.03762",
     title: "Attention Is All You Need",
     peek: "Recurrence hata, attention laao.",
@@ -34,7 +35,7 @@ const LIBRARY_PAPERS: LibraryPaper[] = [
     rotate: "-2deg",
     offsetTop: "0px",
     icon: "ear",
-    href: "/read/",
+    ready: true,
   },
   {
     id: "lora",
@@ -48,7 +49,7 @@ const LIBRARY_PAPERS: LibraryPaper[] = [
     rotate: "1.2deg",
     offsetTop: "20px",
     icon: "pencil",
-    href: "/read/?i=1",
+    ready: false,
   },
   {
     id: "cot",
@@ -62,13 +63,36 @@ const LIBRARY_PAPERS: LibraryPaper[] = [
     rotate: "-1deg",
     offsetTop: "-6px",
     icon: "chart",
-    href: "/read/?i=2",
+    ready: false,
   },
 ];
 
 export default function LibraryPage() {
   const router = useRouter();
-  const [notice, setNotice] = useState("");
+  const [toast, setToast] = useState("");
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(""), 2800);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const handleCardClick = (item: LibraryPaper) => {
+    if (!item.ready) {
+      showToast("Ye paper jald aa raha hai");
+      return;
+    }
+    const prog = readProgress(item.id);
+    const saved = Math.max(0, prog.i || 0);
+    router.push(saved > 0 ? `/read/?i=${saved}` : "/read/");
+  };
 
   return (
     <div className="min-h-dvh bg-[#fdf9ef] text-[#09090b] flex flex-col">
@@ -92,19 +116,20 @@ export default function LibraryPage() {
         </p>
 
         <section className="pp-library-grid" aria-label="Paper library">
-          {LIBRARY_PAPERS.map((item) => (
+          {LIBRARY_PAPERS.map((item, idx) => (
             <button
               key={item.id}
               type="button"
-              onClick={() => {
-                if (item.href) router.push(item.href);
-              }}
-              className="pp-card pp-lib-card"
-              style={{
-                backgroundColor: item.color,
-                transform: `rotate(${item.rotate})`,
-                marginTop: item.offsetTop,
-              }}
+              onClick={() => handleCardClick(item)}
+              className="pp-card pp-lib-card pp-card-in"
+              style={
+                {
+                  backgroundColor: item.color,
+                  marginTop: item.offsetTop,
+                  "--rest-transform": `rotate(${item.rotate})`,
+                  "--i": idx,
+                } as React.CSSProperties
+              }
             >
               <RoughIcon name={item.icon} className="pp-card-icon" />
 
@@ -113,12 +138,25 @@ export default function LibraryPage() {
                 <h2 className="pp-serif pp-card-title text-[23px] leading-[1.08] text-[#09090b] mt-2 mb-0">
                   {item.title}
                 </h2>
-                <p className="mt-4 text-[13px] leading-[1.45] text-[#09090b]/75 m-0">
+                <p className="mt-3.5 text-[13px] leading-[1.45] text-[#09090b]/75 m-0">
                   {item.peek}
                 </p>
               </div>
 
-              <div className="pt-5 w-full">
+              <div className="pt-4 w-full">
+                {/* Card status: 6px solid dot + Ready, or hollow dot + Aa raha hai */}
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#09090b]/80 mb-2.5">
+                  <span
+                    aria-hidden="true"
+                    className={
+                      item.ready
+                        ? "w-[6px] h-[6px] rounded-full bg-[#09090b] inline-block shrink-0"
+                        : "w-[6px] h-[6px] rounded-full border-[1.5px] border-[#09090b] bg-transparent inline-block shrink-0"
+                    }
+                  />
+                  <span>{item.ready ? "Ready" : "Aa raha hai"}</span>
+                </div>
+
                 <div className="flex items-center justify-between text-[11px] text-[#09090b]/65 mb-2">
                   <span>{item.leftFooter}</span>
                   <span>{item.rightFooter}</span>
@@ -136,11 +174,15 @@ export default function LibraryPage() {
           {/* Fourth tile: dashed "Naya paper daalo" */}
           <button
             type="button"
-            onClick={() =>
-              setNotice("Read-only preview: Attention Is All You Need is ready to listen now.")
+            onClick={() => showToast("Ye paper jald aa raha hai")}
+            className="pp-lib-dashed pp-card-in"
+            style={
+              {
+                marginTop: "10px",
+                "--rest-transform": "rotate(2deg)",
+                "--i": LIBRARY_PAPERS.length,
+              } as React.CSSProperties
             }
-            className="pp-lib-dashed"
-            style={{ transform: "rotate(2deg)", marginTop: "10px" }}
           >
             <span className="w-10 h-10 rounded-full bg-[#09090b] text-[#fdf9ef] inline-flex items-center justify-center text-[22px] leading-none">
               +
@@ -151,13 +193,10 @@ export default function LibraryPage() {
           </button>
         </section>
 
-        {notice && (
-          <p role="status" className="mt-8 text-[13px] text-[#55555c]">
-            {notice}{" "}
-            <Link href="/read/" className="text-[#09090b] underline">
-              Open reader
-            </Link>
-          </p>
+        {toast && (
+          <div role="status" aria-live="polite" className="pp-toast">
+            {toast}
+          </div>
         )}
       </main>
     </div>
