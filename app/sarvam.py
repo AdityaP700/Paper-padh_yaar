@@ -109,3 +109,19 @@ def tts(body):
     info = {k: v for k, v in resp.items() if k != "audios"}
     meta.write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
     return audio, {**info, "cached": False}
+
+
+# ---------- Speech to text ----------
+
+def transcribe(audio, filename, mime):
+    """Words from a short recording (under 30 seconds). Cached by the audio bytes."""
+    folder = CACHE / "stt"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{_hash(audio)}.json"
+    if path.exists():
+        resp = json.loads(path.read_text(encoding="utf-8"))
+    else:
+        resp = _request("POST", "/speech-to-text", files={"file": (filename, audio, mime)},
+                        data={"model": "saaras:v3", "mode": "codemix", "language_code": "unknown"}).json()
+        path.write_text(json.dumps(resp, ensure_ascii=False), encoding="utf-8")
+    return resp.get("transcript") or ""

@@ -28,6 +28,8 @@ button.main{background:var(--go);color:var(--goink);border-color:var(--go)}
 #text{font-size:1.2rem;min-height:9em}
 #text span{padding:2px 0}
 #text .lit{background:var(--mark)}
+#doubt{border-top:2px solid var(--ink);padding-top:18px;margin-top:18px}
+#box{flex:1;min-width:200px;font:1rem system-ui,sans-serif;color:var(--ink);background:transparent;border:2px solid var(--line);border-radius:8px;padding:12px;min-height:48px}
 #quiz{border-top:2px solid var(--ink);padding-top:18px;margin-top:18px}
 #quiz button{display:block;width:100%;text-align:left;margin:8px 0}
 #quiz .right{border-color:var(--go);border-width:4px}
@@ -55,8 +57,16 @@ dt{font:700 1rem ui-monospace,monospace}dd{margin:0}
 <h2 id="head"></h2>
 <div id="text"></div>
 <div id="quiz" hidden><h2 id="q"></h2><div id="opts"></div></div>
+<div id="doubt" hidden>
+<h2 id="dq">Ask a doubt</h2>
+<div id="answer"></div>
+<form id="dform" class="row"><label for="box" id="boxlabel">Your question</label><input id="box" maxlength="300" autocomplete="off"><button class="main" id="send">Ask</button></form>
+<div class="row"><button id="mic" aria-pressed="false">Speak it (M)</button><button id="close">Back to the paper (Esc)</button></div>
+<p class="soft">What you type or say is sent to Sarvam to answer it. An AI answers, so it can be wrong.</p>
+</div>
 <div class="row">
 <button class="main" id="play">Pause</button>
+<button id="askbtn" hidden>Ask a doubt</button>
 <button id="again">Samjha nahi</button>
 <button id="tune" hidden>Hear the graph</button>
 <button id="prev">Previous</button>
@@ -79,7 +89,7 @@ dt{font:700 1rem ui-monospace,monospace}dd{margin:0}
 
 <p id="status" role="status" class="soft"></p>
 <details id="help"><summary>Keys</summary>
-<dl><dt>Space</dt><dd>Play or pause</dd><dt>N / P</dt><dd>Next or previous idea</dd><dt>J</dt><dd>Next hard part</dd><dt>S</dt><dd>Samjha nahi: explain again</dd><dt>G</dt><dd>Hear the graph</dd><dt>1 2 3</dt><dd>Answer</dd><dt>R</dt><dd>Repeat the question or idea</dd><dt>C</dt><dd>Calm mode: no shouting</dd><dt>H</dt><dd>Hear the keys</dd></dl>
+<dl><dt>Space</dt><dd>Play or pause</dd><dt>N / P</dt><dd>Next or previous idea</dd><dt>J</dt><dd>Next hard part</dd><dt>S</dt><dd>Samjha nahi: explain again</dd><dt>G</dt><dd>Hear the graph</dd><dt>1 2 3</dt><dd>Answer</dd><dt>R</dt><dd>Repeat the question or idea</dd><dt>C</dt><dd>Calm mode: no shouting</dd><dt>H</dt><dd>Hear the keys</dd><dt>A</dt><dd>Ask a doubt, when available</dd><dt>M</dt><dd>Start or stop speaking your doubt</dd><dt>Esc</dt><dd>Back to the paper</dd></dl>
 </details>
 </main>
 
@@ -106,10 +116,11 @@ const $=i=>document.getElementById(i);
 let paper,i=0,run=0,score={},queue=[],rematch=false,asking=null,paused=false,audio=null,mode=null,lettersOn=true,calm=false,base="",ctx=null,last=null;
 const store={get(){try{return JSON.parse(localStorage.getItem("ppy:"+paper.id))||{}}catch(e){return{}}},
  set(){try{localStorage.setItem("ppy:"+paper.id,JSON.stringify({i,score}))}catch(e){}}};
-const say=t=>{$("status").textContent="";setTimeout(()=>$("status").textContent=t,30)};
+let sayT=0;const hush=()=>{clearTimeout(sayT);$("status").textContent=""};
+const say=t=>{hush();sayT=setTimeout(()=>$("status").textContent=t,30)};
 const lines=t=>t.match(/[^.!?।]+[.!?।]+["”’]?\s*|.+$/g)||[t];
 
-function stop(){run++;if(audio){audio.pause();audio=null}if(window.speechSynthesis){speechSynthesis.cancel();speechSynthesis.resume()}mode=null;setPaused(false)}
+function stop(){run++;stopMic(false);if(audio){audio.pause();audio=null}if(window.speechSynthesis){speechSynthesis.cancel();speechSynthesis.resume()}mode=null;setPaused(false)}
 function setPaused(p){paused=p;$("play").textContent=p?"Play":"Pause"}
 function render(box,t){box.textContent="";return lines(t).map(s=>{const e=document.createElement("span");e.textContent=s;box.append(e);return e})}
 function light(els,n){els.forEach((e,k)=>e.classList.toggle("lit",k===n))}
@@ -119,7 +130,7 @@ async function voice(clip,box){
  const me=run,els=box?render(box,clip.text):[];
  if(clip.audio){
   const ok=await new Promise(res=>{
-   const a=audio=new Audio(base+(calm&&clip.calm||clip.audio));mode="audio";a.playbackRate=+$("speed").value;
+   const src=calm&&clip.calm||clip.audio,a=audio=new Audio(src.startsWith("data:")?src:base+src);mode="audio";a.playbackRate=+$("speed").value;
    const size=els.map(e=>e.textContent.length),sum=size.reduce((x,y)=>x+y,0);
    a.ontimeupdate=()=>{if(!a.duration||!els.length)return;let c=a.currentTime/a.duration*sum,n=0;while(n<size.length-1&&c>size[n])c-=size[n++];light(els,n)};
    a.onended=()=>res("end");a.onerror=()=>res("bad");a.play().catch(()=>res("bad"));
@@ -140,7 +151,7 @@ async function voice(clip,box){
 function draw(){const p=paper.pieces[i];$("status").textContent="";
  $("track").textContent="";paper.pieces.forEach((x,k)=>{const s=document.createElement("span");s.style.height=(20+16*x.level)+"%";if(k<i)s.className="done";if(k===i)s.className="here";$("track").append(s)});
  $("where").textContent=rematch?"Rematch, "+queue.length+" left":"Idea "+(i+1)+" of "+paper.pieces.length+", difficulty "+p.level+" of 5";
- $("head").textContent=p.section;$("tune").hidden=!p.notes;$("again").hidden=!p.again;$("quiz").hidden=true;asking=null}
+ $("head").textContent=p.section;$("tune").hidden=!p.notes;$("again").hidden=!p.again;$("quiz").hidden=true;$("doubt").hidden=true;asking=null}
 
 async function go(k){if(k<0)k=0;rematch=false;stop();if(k>=paper.pieces.length)return finish();
  i=k;store.set();draw();const p=paper.pieces[i];
@@ -169,7 +180,7 @@ function finish(){queue=paper.pieces.filter(p=>p.quiz&&score[p.id]===0);
  end()}
 async function next(){if(!queue.length)return end();stop();const p=queue[0];i=paper.pieces.indexOf(p);draw();
  if(!await voice(p.again||p,$("text")))return;ask(p)}
-function end(){stop();rematch=false;i=0;const qs=paper.pieces.filter(p=>p.quiz),kept=qs.filter(p=>score[p.id]>0).length;
+function end(){stop();$("doubt").hidden=true;rematch=false;i=0;const qs=paper.pieces.filter(p=>p.quiz),kept=qs.filter(p=>score[p.id]>0).length;
  $("app").hidden=true;$("end").hidden=false;$("score").textContent=qs.length?"You kept "+kept+" of "+qs.length+" ideas.":"You finished the paper.";
  $("missed").textContent="";qs.filter(p=>!(score[p.id]>0)).forEach(p=>{const l=document.createElement("li");l.textContent="Hear again: "+p.section;$("missed").append(l)});
  store.set();$("score").focus();voice({text:$("score").textContent})}
@@ -184,7 +195,46 @@ async function tune(p,auto){if(!auto)stop();const me=run,v=p.notes.map(n=>n[1]),
  if(!auto)setPaused(true),mode="idle";
  return true}
 
+/* Ask a doubt. Only shown when server.py is running with a key. */
+let canAsk=false,check="",busy=false,rec=null;
+function openDoubt(spoken){if(!canAsk)return say("Asking doubts is not available on this copy.");
+ stop();mode=null;asking=null;$("quiz").hidden=true;
+ if($("doubt").hidden){check="";$("answer").textContent="";$("box").value="";$("dq").textContent="Ask a doubt";$("boxlabel").textContent="Your question";$("send").textContent="Ask";$("doubt").hidden=false}
+ $(spoken===true?"mic":"box").focus()}
+function closeDoubt(){if($("doubt").hidden)return;$("doubt").hidden=true;$("app").focus();rematch?next():go(i)}
+async function post(url,data){const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
+ const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||"I could not get an answer just now.");return j}
+async function send(){const text=$("box").value.trim();if(!text||busy)return;
+ stop();const me=run,grading=!!check;busy=true;say("Thinking.");blip(true);
+ try{
+  const p=paper.pieces[i];
+  const r=await post(grading?"api/grade":"api/ask",grading?{check,reply:text,calm}:{question:text,current:p.text.slice(0,800),calm});
+  if(run!==me)return;
+  busy=false;hush();$("box").value="";check=r.check||"";
+  $("dq").textContent=check||(grading?"Ask another, or go back":"Ask a doubt");
+  $("boxlabel").textContent=check?"Your answer":"Your question";$("send").textContent=check?"Answer":"Ask";
+  if(grading&&r.right!==null)blip(r.right);
+  if(!await voice({audio:r.audio,text:r.text},$("answer")))return;
+  if(check)await voice({audio:r.check_audio,text:check});
+ }catch(e){if(run===me)say(e.message)}
+ finally{busy=false}}
+
+function stopMic(keep){if(!rec)return;const r=rec;rec=null;r.keep=keep;if(r.state!=="inactive")r.stop();$("mic").textContent="Speak it (M)";$("mic").setAttribute("aria-pressed","false")}
+async function mic(){if(rec)return stopMic(true);if(busy)return;openDoubt(true);if($("doubt").hidden)return;const me=run;
+ let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){return say("I cannot use the microphone. Type your doubt instead.")}
+ if(run!==me||rec)return stream.getTracks().forEach(t=>t.stop());
+ const r=rec=new MediaRecorder(stream),bits=[];r.ondataavailable=e=>bits.push(e.data);
+ r.onstop=()=>{clearTimeout(r.limit);stream.getTracks().forEach(t=>t.stop());if(!r.keep)return;
+  const f=new FileReader();f.onload=async()=>{say("Listening to your question.");
+   try{const h=await post("api/hear",{audio:f.result.split(",")[1],mime:r.mimeType});
+    if(run!==me)return;if(!h.text)return say("I did not catch that. Press M and try again.");
+    $("box").value=h.text;send()}catch(e){if(run===me)say(e.message)}};
+  f.readAsDataURL(new Blob(bits,{type:r.mimeType}))};
+ r.limit=setTimeout(()=>{if(rec===r)stopMic(true)},20000);
+ blip(true);r.start();$("mic").textContent="Stop and send (M)";$("mic").setAttribute("aria-pressed","true");say("Speak now. Press M to send.")}
+
 const act={
+ doubt(){openDoubt()},mic(){mic()},
  play(){if(!mode||mode==="idle")return go(i);
   setPaused(!paused);
   if(mode==="audio")paused?audio.pause():audio.play();else paused?speechSynthesis.pause():speechSynthesis.resume()},
@@ -198,15 +248,21 @@ const act={
  async help(){stop();const ok=await voice({text:"Space, play or pause. N, next. P, previous. J, next hard part. S, explain again. G, hear the graph. One, two, three, answer. R, repeat. C, calm mode."});if(ok){setPaused(true);mode="idle"}}
 };
 ["play","next","prev","hard","again","tune"].forEach(k=>$(k).onclick=act[k]);
+$("askbtn").onclick=()=>openDoubt();$("mic").onclick=mic;$("close").onclick=closeDoubt;
+$("dform").onsubmit=e=>{e.preventDefault();send()};
 $("speed").onchange=e=>{if(audio)audio.playbackRate=+e.target.value};
 $("keys").onclick=()=>{lettersOn=!lettersOn;$("keys").textContent="Letter keys: "+(lettersOn?"on":"off");$("keys").setAttribute("aria-pressed",lettersOn)};
 $("calm").onclick=act.calm=()=>{calm=!calm;$("calm").textContent="Calm mode: "+(calm?"on":"off");$("calm").setAttribute("aria-pressed",calm);say("Calm mode "+(calm?"on. No shouting or sound effects.":"off."))};
 document.addEventListener("keydown",e=>{
  if($("app").hidden||e.ctrlKey||e.metaKey||e.altKey||e.target.tagName==="SELECT")return;
+ if(e.key==="Escape")return closeDoubt();
+ if(rec&&e.key.toLowerCase()==="m"){e.preventDefault();return stopMic(true)}
+ if(e.target.tagName==="INPUT")return;
  if(e.key===" "){if(/BUTTON|SUMMARY/.test(e.target.tagName))return;e.preventDefault();return act.play()}
  if(!lettersOn)return;
  if(/^[1-9]$/.test(e.key))return answer(+e.key-1);
- const f={n:"next",p:"prev",j:"hard",s:"again",g:"tune",r:"repeat",h:"help",c:"calm","?":"explain"}[e.key.toLowerCase()];if(f){e.preventDefault();act[f]()}});
+ if(!$("doubt").hidden&&!/^[amc]$/i.test(e.key))return;
+ const f={n:"next",p:"prev",j:"hard",s:"again",g:"tune",r:"repeat",h:"help",c:"calm",a:"doubt",m:"mic","?":"explain"}[e.key.toLowerCase()];if(f){e.preventDefault();act[f]()}});
 
 function begin(k){$("intro").hidden=$("end").hidden=true;$("app").hidden=false;$("app").focus();ac();go(k)}
 $("start").onclick=$("restart").onclick=()=>{score={};begin(0)};
@@ -215,6 +271,7 @@ $("copy").onclick=async()=>{const t=$("score").textContent.replace("You","I")+" 
  try{await navigator.clipboard.writeText(t);say("Copied.")}catch(e){say(t)}};
 
 async function load(d){try{const r=await fetch(d+"/paper.json");if(!r.ok)return null;const p=await r.json();return p.pieces.length?p:null}catch(e){return null}}
+fetch("api/health").then(r=>r.ok?r.json():null).then(h=>{canAsk=!!(h&&h.ask);$("askbtn").hidden=!canAsk}).catch(()=>{});
 (async()=>{const [story,full]=await Promise.all([load("story"),load("full")]);
  const wantFull=new URLSearchParams(location.search).get("p")==="full";
  const showFull=full&&(wantFull||!story);paper=showFull?full:story||SAMPLE;base=paper.demo?"":showFull?"full/":"story/";

@@ -1,0 +1,472 @@
+:root {
+  --page: #ffffff;
+  --ink: #09090b;
+  --muted: #55555c;
+  --lime: #d5ee84;
+  --sky: #a9d6ff;
+  --pink: #ffb7d3;
+  --mint: #a5e8c4;
+  --lavender: #cfbfff;
+  --butter: #ffe083;
+  --orange: #ff9152;
+  --peach: #ffc8a0;
+  --ledge: 0 5px 0 #09090b42;
+  --ledge-sm: 0 3px 0 #09090b21;
+  --spring: linear(0, .22 8%, .68 20%, .96 31%, 1.06 41%, 1.07 48%, 1.02 62%, .995 76%, 1);
+  --ease-in: cubic-bezier(.2, .9, .25, 1);
+  --ease-ui: cubic-bezier(.2, .8, .2, 1);
+}
+
+html,
+body {
+  background: var(--page);
+  color: var(--ink);
+  font-family: "General Sans", system-ui, -apple-system, sans-serif;
+  margin: 0;
+  padding: 0;
+  overflow-x: hidden;
+}
+
+.pp-serif {
+  font-family: "Newsreader", Georgia, "Times New Roman", serif;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  font-size-adjust: 0.47;
+  line-height: 1;
+}
+
+.pp-ui-label {
+  letter-spacing: -0.02em;
+}
+
+/* Global accessible focus ring: 3px ink, 4px offset */
+:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 4px;
+}
+
+/* Tactile press physics: 40ms down, ~400ms spring back */
+.pp-press {
+  transition: transform 400ms var(--spring), box-shadow 400ms var(--spring), background-color 180ms var(--ease-ui), color 180ms var(--ease-ui);
+}
+
+.pp-press:active {
+  transition-duration: 40ms;
+  transform: translateY(3px);
+}
+
+/* Base sheet */
+.pp-sheet {
+  border-radius: 26px;
+  box-shadow: var(--ledge);
+}
+
+.pp-sheet-enter {
+  animation: pp-sheet-up 520ms var(--ease-in) both;
+}
+
+@keyframes pp-sheet-up {
+  from {
+    opacity: 0;
+    transform: translateY(42px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Highlighter block */
+.pp-mark {
+  background: var(--butter);
+  color: var(--ink);
+  border-radius: 7px;
+  padding: 2px 6px;
+  margin: 0 -2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.pp-mark-focus {
+  background: var(--butter);
+  color: var(--ink);
+  border-radius: 10px;
+  padding: 8px 16px;
+  display: inline-block;
+}
+
+/* Landing fanned wish pile */
+.pp-pile {
+  --row: 86px;
+  position: relative;
+  width: 100%;
+  max-width: 510px;
+  margin: 0 auto;
+  padding-top: 8px;
+}
+
+@media (max-width: 640px) {
+  .pp-pile {
+    --row: 78px;
+  }
+}
+
+.pp-wish-slot {
+  position: relative;
+  height: var(--row);
+  z-index: calc(var(--n) + 1);
+}
+
+.pp-wish-slot-front {
+  height: 224px;
+}
+
+.pp-wish-sheet {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: calc(var(--row) + 124px);
+  border-radius: 26px;
+  box-shadow: var(--ledge);
+  transform: rotate(var(--tilt));
+  transform-origin: center 30%;
+  animation: pp-wish-in 680ms var(--ease-in) calc(var(--n) * 70ms) both;
+  transition: transform 420ms var(--spring), box-shadow 420ms var(--spring);
+  cursor: pointer;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 22px 24px 18px 26px;
+  text-align: left;
+  border: none;
+  width: 100%;
+}
+
+.pp-wish-slot-front .pp-wish-sheet {
+  height: 224px;
+}
+
+.pp-wish-sheet:hover,
+.pp-wish-sheet:focus-visible {
+  transform: translateY(-74px) rotate(calc(var(--tilt) * 0.45));
+}
+
+.pp-wish-slot-front .pp-wish-sheet:hover,
+.pp-wish-slot-front .pp-wish-sheet:focus-visible {
+  transform: translateY(-14px) rotate(calc(var(--tilt) * 0.4));
+}
+
+.pp-wish-note {
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 220ms var(--ease-ui), transform 280ms var(--spring);
+}
+
+.pp-wish-sheet:hover .pp-wish-note,
+.pp-wish-sheet:focus-visible .pp-wish-note,
+.pp-wish-slot-front .pp-wish-note {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+@keyframes pp-wish-in {
+  from {
+    opacity: 0;
+    transform: translateY(85dvh) rotate(calc(var(--tilt) * -3));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) rotate(var(--tilt));
+  }
+}
+
+/* Self-drawing SVG doodles */
+.pp-doodle path,
+.pp-doodle circle,
+.pp-doodle ellipse,
+.pp-doodle line,
+.pp-doodle polyline,
+.pp-doodle rect {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: pp-doodle-draw 900ms var(--ease-in) calc(340ms + var(--n, 0) * 70ms) forwards;
+}
+
+@keyframes pp-doodle-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.pp-wish-sheet:hover .pp-doodle-float {
+  animation: pp-doodle-bob 1.2s var(--spring) infinite alternate;
+}
+
+@keyframes pp-doodle-bob {
+  from { transform: translateY(0) rotate(0deg); }
+  to { transform: translateY(-4px) rotate(-4deg); }
+}
+
+/* Hand-drawn CTA button */
+.pp-cta {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-width: 244px;
+  height: 58px;
+  padding: 0 28px;
+  background: transparent;
+  color: var(--ink);
+  border: none;
+  border-radius: 20px;
+  cursor: pointer;
+  overflow: visible;
+  transition: transform 400ms var(--spring);
+}
+
+.pp-cta:active {
+  transition-duration: 40ms;
+  transform: translateY(3px);
+}
+
+.pp-cta-fill {
+  position: absolute;
+  inset: 4px 5px;
+  border-radius: 15px;
+  background: var(--ink);
+  clip-path: inset(0 100% 0 0 round 15px);
+  transition: clip-path 320ms var(--ease-ui);
+  z-index: 0;
+}
+
+.pp-cta:hover .pp-cta-fill,
+.pp-cta:focus-visible .pp-cta-fill {
+  clip-path: inset(0 0 0 0 round 15px);
+}
+
+.pp-cta-label {
+  position: relative;
+  z-index: 2;
+  transition: color 220ms var(--ease-ui);
+}
+
+.pp-cta:hover .pp-cta-label,
+.pp-cta:focus-visible .pp-cta-label {
+  color: #ffffff;
+}
+
+.pp-cta-squiggle path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 360ms var(--ease-in) 80ms;
+}
+
+.pp-cta:hover .pp-cta-squiggle path,
+.pp-cta:focus-visible .pp-cta-squiggle path {
+  stroke-dashoffset: 0;
+}
+
+.pp-cta-pencil {
+  position: absolute;
+  right: -10px;
+  top: 50%;
+  transform: translateY(-50%) rotate(8deg);
+  z-index: 3;
+  transition: transform 380ms var(--spring);
+}
+
+.pp-cta:hover .pp-cta-pencil,
+.pp-cta:focus-visible .pp-cta-pencil {
+  transform: translateY(-54%) translateX(-6px) rotate(-14deg);
+}
+
+/* Sketchy outline button (Reader & Paper page) */
+.pp-sketch-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 9px 18px;
+  min-height: 40px;
+  background: transparent;
+  color: var(--ink);
+  border: none;
+  border-radius: 14px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 400ms var(--spring), background-color 180ms var(--ease-ui), color 180ms var(--ease-ui);
+}
+
+.pp-sketch-btn:active {
+  transition-duration: 40ms;
+  transform: translateY(3px);
+}
+
+.pp-sketch-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.pp-sketch-btn-ink {
+  background: var(--ink);
+  color: #ffffff;
+  box-shadow: var(--ledge-sm);
+}
+
+.pp-sketch-btn-ink:active {
+  box-shadow: none;
+}
+
+/* Floating white player card */
+.pp-player {
+  background: #ffffff;
+  border-radius: 20px;
+  border: 1.5px solid var(--ink);
+  box-shadow: var(--ledge);
+}
+
+/* Pill buttons (Calm mode, Letter keys, Speed) */
+.pp-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  border: 1.5px solid var(--ink);
+  background: #ffffff;
+  color: var(--ink);
+  font-weight: 500;
+  cursor: pointer;
+  transition: transform 400ms var(--spring), background-color 160ms var(--ease-ui), color 160ms var(--ease-ui);
+}
+
+.pp-pill:active {
+  transition-duration: 40ms;
+  transform: translateY(2px);
+}
+
+.pp-pill-active {
+  background: var(--ink);
+  color: #ffffff;
+}
+
+/* Paper page choice rows with ink flood + self-drawing check */
+.pp-choice-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 15px 16px;
+  border: none;
+  border-bottom: 1px solid rgba(9, 9, 11, 0.12);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  border-radius: 0;
+  overflow: hidden;
+  animation: pp-choice-in 380ms var(--ease-in) calc(var(--n, 0) * 28ms) both;
+  transition: color 220ms var(--ease-ui), transform 400ms var(--spring);
+}
+
+.pp-choice-row:last-child {
+  border-bottom: none;
+}
+
+.pp-choice-row:active {
+  transition-duration: 40ms;
+  transform: translateY(2px);
+}
+
+.pp-choice-row-active {
+  border-radius: 14px;
+  border-bottom-color: transparent;
+  color: #ffffff;
+  background: var(--ink);
+}
+
+.pp-choice-row-flood {
+  position: absolute;
+  inset: 0;
+  background: var(--ink);
+  border-radius: 14px;
+  z-index: 0;
+  animation: pp-ink-flood 360ms var(--ease-ui) forwards;
+}
+
+@keyframes pp-ink-flood {
+  from {
+    clip-path: circle(0% at var(--ink-x, 12%) var(--ink-y, 50%));
+  }
+  to {
+    clip-path: circle(140% at var(--ink-x, 12%) var(--ink-y, 50%));
+  }
+}
+
+@keyframes pp-choice-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.pp-check-draw path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: pp-doodle-draw 380ms var(--ease-in) 120ms forwards;
+}
+
+/* Tactile focus keycap */
+.pp-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  background: #ffffff;
+  color: var(--ink);
+  border: 1.5px solid rgba(9, 9, 11, 0.22);
+  border-radius: 10px;
+  box-shadow: var(--ledge-sm);
+  cursor: pointer;
+  font-size: 13px;
+  transition: transform 400ms var(--spring), box-shadow 400ms var(--spring);
+}
+
+.pp-key:active,
+.pp-key[data-pressed="true"] {
+  transition-duration: 40ms;
+  transform: translateY(3px);
+  box-shadow: none;
+}
+
+/* Reduced motion fallback */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .pp-doodle path,
+  .pp-doodle circle,
+  .pp-doodle ellipse,
+  .pp-doodle line,
+  .pp-doodle polyline,
+  .pp-doodle rect,
+  .pp-check-draw path {
+    stroke-dashoffset: 0 !important;
+  }
+
+  .pp-wish-sheet {
+    opacity: 1 !important;
+    transform: rotate(var(--tilt)) !important;
+  }
+}

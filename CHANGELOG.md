@@ -3,6 +3,7 @@
 Newest first. One line per change: date, who (Antigravity, Claude Code or person), what, why.
 
 ## 2026-12-26
+- Claude: "ask a doubt" (`server.py`, `app/doubt.py`, Saaras in `app/sarvam.py`, player keys A and M): answers from the paper, asks one question back, capped per visitor and per day. Tested with a fake Sarvam, not yet with the real one.
 - Claude: web player (`web/index.html`): keyboard control, quizzes with a rematch, results as notes, calm mode, resume. Plays `web/story` first, `?p=full` for the full paper. Checked in Chromium, not yet with a screen reader.
 - Claude: `export` stage copies the 75 Attention recordings to `web/full` as MP3 (21 MB). No API calls.
 - Claude: `cut` stage and `cuts/attention.json`, a hand-written 5 minute story where the mood changes inside a piece. Audio not generated yet.
@@ -10,6 +11,7 @@ Newest first. One line per change: date, who (Antigravity, Claude Code or person
 - Claude: `scripts/check_private.py` looks for `.env` values in the files and the git history before the repo goes public.
 
 ## 2026-12-26
+- Antigravity: built Next.js App Router + Tailwind v4 paper-pile reader in `frontend/` (`output: "export"` to `frontend/out/`) with 1-to-1 parity to `web/index.html` (keyboard map, calm mode, letter keys, quizzes + rematch, hear-the-graph, speed pills, localStorage progress), real 200-bin `peaks.json` via `scripts/build_peaks.py` (`story` 25.7 KB, `full` 74.6 KB) + `decodeAudioData` fallback, and all four screens (`/`, `/paper`, `/read`, `/focus`).
 - Antigravity: generated all 8 story pieces (26 MP3 clips, 56 requests, 6,629 chars, 8.8 min, 0 warnings) in `web/story/` using `aparna_en_companion` + Sarvam's latest expressive TTS model; whitelisted public `.env.example` default `gemini-3.1-flash-lite` in `scripts/check_private.py` (check clean).
 
 ## 2026-12-25

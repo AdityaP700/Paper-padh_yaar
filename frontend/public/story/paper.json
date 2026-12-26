@@ -1,0 +1,182 @@
+{
+ "id": "attention-story",
+ "title": "Attention Is All You Need, the 5 minute version",
+ "lang": "en-IN",
+ "pieces": [
+  {
+   "id": "s1",
+   "section": "Why this paper",
+   "mood": "curious",
+   "level": 1,
+   "text": "Okay. Eight people wrote a paper, and the title sounds like a love song. Attention Is All You Need. They wanted a computer to translate sentences, like English to German. The best models then were big and complicated. So they made one bold claim. Throw out the old machinery. Keep only attention! Can that even work? चलो, let us find out.",
+   "audio": "audio/s1.mp3"
+  },
+  {
+   "id": "s2",
+   "section": "The problem: a long queue",
+   "mood": "curious",
+   "level": 2,
+   "text": "First, what was wrong with the old models? Here is my example. Think of one ticket counter, and a very long queue. Person fifty cannot move until person forty nine is done. The old models read a sentence like that. One word. Then the next. Then the next. Every step waits for the step before it. अरे यार, and here is the painful part. Bring in more computers, and one sentence still does not go much faster. Everybody is stuck in the same queue.",
+   "audio": "audio/s2.mp3",
+   "again": {
+    "text": "Try it this way. Here is my example. One person is copying a long letter, and each line depends on the line above. Ten friends come to help. They just stand there and wait.",
+    "audio": "audio/s2_again.mp3"
+   },
+   "quiz": {
+    "q": "Why were the old models slow to train?",
+    "options": [
+     "They had too many layers",
+     "Each word waited for the word before it",
+     "They needed bigger dictionaries"
+    ],
+    "answer": 1,
+    "audio": "audio/s2_q.mp3",
+    "right": {
+     "text": "Yes! The queue was the problem.",
+     "audio": "audio/s2_right.mp3"
+    },
+    "wrong": {
+     "text": "Not that one. Think of the ticket counter. Every word was waiting for the word before it. I will ask you again later.",
+     "audio": "audio/s2_wrong.mp3"
+    }
+   }
+  },
+  {
+   "id": "s3",
+   "section": "The idea: attention",
+   "mood": "wow",
+   "level": 2,
+   "text": "So they ask, what if there is no queue? What if every word can look at every other word, at the same time? That is attention! Here is my example. You walk into a library. The topic in your head is the query. The titles on the books are the keys. The writing inside is the value. Now, do you read every book equally? No. Good title, you read a lot of it. Bad title, you barely open it. Attention does that, for every single word.",
+   "audio": "audio/s3.mp3",
+   "again": {
+    "text": "Here is my example. You search for a video. What you type is the query. The video titles are the keys. The videos you watch are the values. A better match gets more of your time.",
+    "audio": "audio/s3_again.mp3"
+   },
+   "quiz": {
+    "q": "In the library, what is the key?",
+    "options": [
+     "The topic in your head",
+     "The title on the book",
+     "The writing inside the book"
+    ],
+    "answer": 1,
+    "audio": "audio/s3_q.mp3",
+    "right": {
+     "text": "Exactly! You match your topic with the title. Query meets key.",
+     "audio": "audio/s3_right.mp3"
+    },
+    "wrong": {
+     "text": "Close, but no. The key is the title on the book. That is what your topic gets matched with. This one is coming back.",
+     "audio": "audio/s3_wrong.mp3"
+    }
+   }
+  },
+  {
+   "id": "s4",
+   "section": "The scary equation",
+   "mood": "scream",
+   "level": 5,
+   "text": "नहीं! Not an equation! Okay. Breathe. It is only four small moves. Move one. Take the query, and multiply it with every key. That gives scores. A big score means a good match. Move two. Divide every score by the square root of d k, the size of the key. Move three, softmax. It turns the scores into shares, and the shares add up to one. Move four. Use those shares to mix the values. Done! But why divide at all? Here is my example. On a group call, one mic is far too loud, and you cannot hear anybody else. Huge scores do that to softmax. Dividing turns the volume down, so the model can keep learning. So here is the full equation. Softmax of, Q times K transpose, divided by the square root of d k, and all of that times V. See? You already understood it.",
+   "audio": "audio/s4.mp3",
+   "calm": "audio/s4_calm.mp3",
+   "again": {
+    "text": "Forget the maths for a second. Match, calm down, share, mix. Match the query with the keys. Calm the big scores down. Turn them into shares. Mix the values using those shares. That is the whole equation.",
+    "audio": "audio/s4_again.mp3"
+   },
+   "quiz": {
+    "q": "Why do they divide by the square root of d k?",
+    "options": [
+     "So huge scores do not drown the rest",
+     "So the sentence becomes shorter",
+     "So the model can skip some words"
+    ],
+    "answer": 0,
+    "audio": "audio/s4_q.mp3",
+    "right": {
+     "text": "Yes! It is a volume knob. You just survived the scariest line in the paper.",
+     "audio": "audio/s4_right.mp3"
+    },
+    "wrong": {
+     "text": "No. Think of that one loud mic. Dividing turns the big scores down, so the others can be heard. I will ask you again.",
+     "audio": "audio/s4_wrong.mp3"
+    }
+   }
+  },
+  {
+   "id": "s5",
+   "section": "Eight heads",
+   "mood": "curious",
+   "level": 3,
+   "text": "Now, is one look enough? Here is my example. You ask one friend about a film, and he only talks about the songs. So you ask eight friends. One noticed the songs, one noticed the story, one noticed the acting. They do the same thing. Eight attentions run side by side, and they call them heads. Then the eight answers are joined into one. But eight heads, eight times the cost? No! Each head works on a smaller piece. So the total cost is about the same as one big head. Clever जुगाड़, right?",
+   "audio": "audio/s5.mp3",
+   "again": {
+    "text": "Here is my example. One big pizza, cut into eight slices, and eight people eat together. Same amount of pizza. Eight different opinions.",
+    "audio": "audio/s5_again.mp3"
+   },
+   "quiz": {
+    "q": "Why do eight heads not cost eight times more?",
+    "options": [
+     "Each head works on a smaller piece",
+     "Seven of the heads are switched off",
+     "The heads take turns, one by one"
+    ],
+    "answer": 0,
+    "audio": "audio/s5_q.mp3",
+    "right": {
+     "text": "Right! Smaller pieces, same total work.",
+     "audio": "audio/s5_right.mp3"
+    },
+    "wrong": {
+     "text": "Not this time. All eight work together, but each one gets a smaller piece. Remember that for later.",
+     "audio": "audio/s5_wrong.mp3"
+    }
+   }
+  },
+  {
+   "id": "s6",
+   "section": "Wait, what about word order?",
+   "mood": "confused",
+   "level": 3,
+   "text": "Wait. Something is wrong here. If every word looks at every word at once, who came first? Here is my example. Dog bites man. Man bites dog. Same three words, very different news! So they give every position its own pattern, made from sine and cosine waves, and they add it to the word. Like a seat number on a train ticket. Now the model knows where each word is sitting.",
+   "audio": "audio/s6.mp3",
+   "again": {
+    "text": "Here is my example. Shuffle the pages of a book. All the words are still there, but the story is gone. Page numbers fix it. These wave patterns are the page numbers.",
+    "audio": "audio/s6_again.mp3"
+   }
+  },
+  {
+   "id": "s7",
+   "section": "The scoreboard",
+   "mood": "commentary",
+   "level": 2,
+   "text": "And now, the scoreboard! English to German. The score is called BLEU, and higher is better. ConvS2S, 25.16. MoE goes up, 26.03. And a whole team of ConvS2S models together, 26.36! Here comes the big Transformer. One single model. 28.4! That is 2 points clear of everybody. And it trained for just 3.5 days, on eight GPUs. Now hear the scores as notes. A higher note is a higher score.",
+   "audio": "audio/s7.mp3",
+   "notes": [
+    [
+     "ConvS2S",
+     25.16
+    ],
+    [
+     "MoE",
+     26.03
+    ],
+    [
+     "ConvS2S ensemble",
+     26.36
+    ],
+    [
+     "Transformer big",
+     28.4
+    ]
+   ]
+  },
+  {
+   "id": "s8",
+   "section": "What to keep",
+   "mood": "recap",
+   "level": 1,
+   "text": "So, three things. The queue is gone. Every word looks at every word. And eight heads look in eight different ways. That is the heart of a real research paper, and you just walked through it.",
+   "audio": "audio/s8.mp3"
+  }
+ ]
+}
