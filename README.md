@@ -1,5 +1,7 @@
 # Paper Padh, Yaar
 
+![Paper Padh, Yaar — interactive 5-card landing preview](docs/preview.png)
+
 A voice that explains a research paper like a friend, then checks what stayed in your head.
 Built for the Sarvam Year-End Hackathon.
 
