@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Header } from "@/components/Header";
 import { RoughIcon, RoughIconName } from "@/components/RoughIcons";
 import { readProgress } from "@/lib/audio";
+import { playCardHover, playCardOpen, readSfxEnabled, writeSfxEnabled } from "@/lib/sound";
 
 type LibraryPaper = {
   id: string;
@@ -70,7 +71,21 @@ const LIBRARY_PAPERS: LibraryPaper[] = [
 export default function LibraryPage() {
   const router = useRouter();
   const [toast, setToast] = useState("");
+  const [soundOn, setSoundOn] = useState(true);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setSoundOn(readSfxEnabled());
+  }, []);
+
+  const toggleSound = () => {
+    setSoundOn((prev) => {
+      const next = !prev;
+      writeSfxEnabled(next);
+      if (next) playCardHover(1, true);
+      return next;
+    });
+  };
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -86,9 +101,11 @@ export default function LibraryPage() {
 
   const handleCardClick = (item: LibraryPaper) => {
     if (!item.ready) {
+      playCardHover(0, soundOn);
       showToast("Ye paper jald aa raha hai");
       return;
     }
+    playCardOpen(soundOn);
     const prog = readProgress(item.id);
     const saved = Math.max(0, prog.i || 0);
     router.push(saved > 0 ? `/read/?i=${saved}` : "/read/");
@@ -98,9 +115,20 @@ export default function LibraryPage() {
     <div className="min-h-dvh bg-[#fdf9ef] text-[#09090b] flex flex-col">
       <Header
         right={
-          <Link href="/paper/" className="text-[#55555c] hover:text-[#09090b] transition-colors">
-            All ideas
-          </Link>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              aria-pressed={soundOn}
+              onClick={toggleSound}
+              className="pp-toggle-pill"
+              title={soundOn ? "Pause card sounds" : "Enable card sounds"}
+            >
+              {soundOn ? "Sound" : "Muted"}
+            </button>
+            <Link href="/paper/" className="text-[#55555c] hover:text-[#09090b] transition-colors">
+              All ideas
+            </Link>
+          </div>
         }
       />
 
@@ -120,6 +148,7 @@ export default function LibraryPage() {
             <button
               key={item.id}
               type="button"
+              onMouseEnter={() => playCardHover(idx, soundOn)}
               onClick={() => handleCardClick(item)}
               className="pp-card pp-lib-card pp-card-in"
               style={

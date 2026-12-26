@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Header } from "@/components/Header";
 import { RoughIcon, RoughIconName } from "@/components/RoughIcons";
 import { DrawnCta } from "@/components/SketchButton";
+import { playCardHover, playCardOpen, readSfxEnabled, writeSfxEnabled } from "@/lib/sound";
 
 type DeckCard = {
   id: string;
@@ -120,6 +121,20 @@ export default function HomePage() {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [pointer, setPointer] = useState({ x: 0, y: 0, active: false });
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [soundOn, setSoundOn] = useState(true);
+
+  useEffect(() => {
+    setSoundOn(readSfxEnabled());
+  }, []);
+
+  const toggleSound = () => {
+    setSoundOn((prev) => {
+      const next = !prev;
+      writeSfxEnabled(next);
+      if (next) playCardHover(2, true);
+      return next;
+    });
+  };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const el = stageRef.current;
@@ -139,9 +154,20 @@ export default function HomePage() {
     <div className="min-h-dvh bg-[#fdf9ef] text-[#09090b] flex flex-col">
       <Header
         right={
-          <Link href="/paper/" className="text-[#55555c] hover:text-[#09090b] transition-colors">
-            All ideas
-          </Link>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              aria-pressed={soundOn}
+              onClick={toggleSound}
+              className="pp-toggle-pill"
+              title={soundOn ? "Pause card sounds" : "Enable card sounds"}
+            >
+              {soundOn ? "Sound" : "Muted"}
+            </button>
+            <Link href="/paper/" className="text-[#55555c] hover:text-[#09090b] transition-colors">
+              All ideas
+            </Link>
+          </div>
         }
       />
 
@@ -187,11 +213,22 @@ export default function HomePage() {
                 <button
                   key={card.id}
                   type="button"
-                  onMouseEnter={() => setHoveredId(card.id)}
+                  onMouseEnter={() => {
+                    if (hoveredId !== card.id) {
+                      setHoveredId(card.id);
+                      playCardHover(i, soundOn);
+                    }
+                  }}
                   onMouseLeave={() => setHoveredId(null)}
-                  onFocus={() => setHoveredId(card.id)}
+                  onFocus={() => {
+                    setHoveredId(card.id);
+                    playCardHover(i, soundOn);
+                  }}
                   onBlur={() => setHoveredId(null)}
-                  onClick={() => router.push(card.href)}
+                  onClick={() => {
+                    playCardOpen(soundOn);
+                    router.push(card.href);
+                  }}
                   className="pp-card pp-fan-card pp-card-in"
                   style={
                     {

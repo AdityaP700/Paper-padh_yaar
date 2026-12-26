@@ -23,6 +23,7 @@ import {
   writePrefs,
   writeProgress,
 } from "@/lib/audio";
+import { playLineTap, readSfxEnabled } from "@/lib/sound";
 
 const IDEA_ICONS: RoughIconName[] = ["ear", "wave", "book"];
 
@@ -905,6 +906,7 @@ function ReaderPageInner() {
                       onClick={() => {
                         setWashedClauseIdx(tok.clauseIdx);
                         setTapOpen(true);
+                        if (!calm && readSfxEnabled()) playLineTap(true);
                       }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
