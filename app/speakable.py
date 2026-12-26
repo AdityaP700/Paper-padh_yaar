@@ -48,12 +48,8 @@ def numbers_out_of_order(text, source):
         elif n not in said and said:
             swapped.append(f"{n} after {said[-1]}")
         said.append(n)
-    if swapped:  # tell the writer the paper's order for the numbers it used
-        first = {}
-        for v, p in spots:
-            first.setdefault(v, p)
-        used = sorted({n for n in NUMBER.findall(text) if n in first}, key=first.get)
-        swapped.append(f"the paper's order is {', '.join(used)}")
+    if swapped:
+        swapped.append("present rows from top to bottom as in the paper, and always pair each number with its model and metric")
     return swapped
 
 

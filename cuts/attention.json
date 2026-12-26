@@ -1,0 +1,61 @@
+{
+ "id": "attention-story",
+ "title": "Attention Is All You Need, the 5 minute version",
+ "lang": "en-IN",
+ "pieces": [
+  {"id": "s1", "section": "Why this paper", "level": 1, "parts": [
+    ["curious", "Okay. Eight people wrote a paper, and the title sounds like a love song. Attention Is All You Need."],
+    ["chill", "They wanted a computer to translate sentences, like English to German. The best models then were big and complicated. So they made one bold claim."],
+    ["wow", "Throw out the old machinery. Keep only attention! Can that even work? चलो, let us find out."]]},
+  {"id": "s2", "section": "The problem: a long queue", "level": 2, "parts": [
+    ["curious", "First, what was wrong with the old models? Here is my example. Think of one ticket counter, and a very long queue. Person fifty cannot move until person forty nine is done."],
+    ["ruko", "The old models read a sentence like that. One word. Then the next. Then the next. Every step waits for the step before it."],
+    ["arre_yaar", "अरे यार, and here is the painful part. Bring in more computers, and one sentence still does not go much faster. Everybody is stuck in the same queue."]],
+   "again": ["chill", "Try it this way. Here is my example. One person is copying a long letter, and each line depends on the line above. Ten friends come to help. They just stand there and wait."],
+   "quiz": {"q": "Why were the old models slow to train?", "options": ["They had too many layers", "Each word waited for the word before it", "They needed bigger dictionaries"], "answer": 1,
+    "right": ["wow", "Yes! The queue was the problem."],
+    "wrong": ["oops", "Not that one. Think of the ticket counter. Every word was waiting for the word before it. I will ask you again later."]}},
+  {"id": "s3", "section": "The idea: attention", "level": 2, "parts": [
+    ["wow", "So they ask, what if there is no queue? What if every word can look at every other word, at the same time? That is attention!"],
+    ["chill", "Here is my example. You walk into a library. The topic in your head is the query. The titles on the books are the keys. The writing inside is the value."],
+    ["trick", "Now, do you read every book equally? No. Good title, you read a lot of it. Bad title, you barely open it. Attention does that, for every single word."]],
+   "again": ["chill", "Here is my example. You search for a video. What you type is the query. The video titles are the keys. The videos you watch are the values. A better match gets more of your time."],
+   "quiz": {"q": "In the library, what is the key?", "options": ["The topic in your head", "The title on the book", "The writing inside the book"], "answer": 1,
+    "right": ["wow", "Exactly! You match your topic with the title. Query meets key."],
+    "wrong": ["oops", "Close, but no. The key is the title on the book. That is what your topic gets matched with. This one is coming back."]}},
+  {"id": "s4", "section": "The scary equation", "level": 5, "parts": [
+    ["scream", "नहीं! Not an equation!"],
+    ["ruko", "Okay. Breathe. It is only four small moves."],
+    ["chill", "Move one. Take the query, and multiply it with every key. That gives scores. A big score means a good match. Move two. Divide every score by the square root of d k, the size of the key."],
+    ["chill", "Move three, softmax. It turns the scores into shares, and the shares add up to one. Move four. Use those shares to mix the values. Done!"],
+    ["curious", "But why divide at all? Here is my example. On a group call, one mic is far too loud, and you cannot hear anybody else. Huge scores do that to softmax. Dividing turns the volume down, so the model can keep learning."],
+    ["recap", "So here is the full equation. Softmax of, Q times K transpose, divided by the square root of d k, and all of that times V."],
+    ["proud", "See? You already understood it."]],
+   "again": ["chill", "Forget the maths for a second. Match, calm down, share, mix. Match the query with the keys. Calm the big scores down. Turn them into shares. Mix the values using those shares. That is the whole equation."],
+   "quiz": {"q": "Why do they divide by the square root of d k?", "options": ["So huge scores do not drown the rest", "So the sentence becomes shorter", "So the model can skip some words"], "answer": 0,
+    "right": ["wow", "Yes! It is a volume knob. You just survived the scariest line in the paper."],
+    "wrong": ["oops", "No. Think of that one loud mic. Dividing turns the big scores down, so the others can be heard. I will ask you again."]}},
+  {"id": "s5", "section": "Eight heads", "level": 3, "parts": [
+    ["curious", "Now, is one look enough? Here is my example. You ask one friend about a film, and he only talks about the songs. So you ask eight friends. One noticed the songs, one noticed the story, one noticed the acting."],
+    ["chill", "They do the same thing. Eight attentions run side by side, and they call them heads. Then the eight answers are joined into one."],
+    ["trick", "But eight heads, eight times the cost? No! Each head works on a smaller piece. So the total cost is about the same as one big head. Clever जुगाड़, right?"]],
+   "again": ["chill", "Here is my example. One big pizza, cut into eight slices, and eight people eat together. Same amount of pizza. Eight different opinions."],
+   "quiz": {"q": "Why do eight heads not cost eight times more?", "options": ["Each head works on a smaller piece", "Seven of the heads are switched off", "The heads take turns, one by one"], "answer": 0,
+    "right": ["wow", "Right! Smaller pieces, same total work."],
+    "wrong": ["oops", "Not this time. All eight work together, but each one gets a smaller piece. Remember that for later."]}},
+  {"id": "s6", "section": "Wait, what about word order?", "level": 3, "parts": [
+    ["confused", "Wait. Something is wrong here. If every word looks at every word at once, who came first?"],
+    ["curious", "Here is my example. Dog bites man. Man bites dog. Same three words, very different news!"],
+    ["trick", "So they give every position its own pattern, made from sine and cosine waves, and they add it to the word. Like a seat number on a train ticket. Now the model knows where each word is sitting."]],
+   "again": ["chill", "Here is my example. Shuffle the pages of a book. All the words are still there, but the story is gone. Page numbers fix it. These wave patterns are the page numbers."]},
+  {"id": "s7", "section": "The scoreboard", "level": 2, "parts": [
+    ["commentary", "And now, the scoreboard! English to German. The score is called BLEU, and higher is better."],
+    ["commentary", "ConvS2S, 25.16. MoE goes up, 26.03. And a whole team of ConvS2S models together, 26.36!"],
+    ["plot_twist", "Here comes the big Transformer. One single model. 28.4! That is 2 points clear of everybody."],
+    ["chill", "And it trained for just 3.5 days, on eight GPUs. Now hear the scores as notes. A higher note is a higher score."]],
+   "notes": [["ConvS2S", 25.16], ["MoE", 26.03], ["ConvS2S ensemble", 26.36], ["Transformer big", 28.4]]},
+  {"id": "s8", "section": "What to keep", "level": 1, "parts": [
+    ["recap", "So, three things. The queue is gone. Every word looks at every word. And eight heads look in eight different ways."],
+    ["proud", "That is the heart of a real research paper, and you just walked through it."]]}
+ ]
+}

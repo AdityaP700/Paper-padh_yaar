@@ -10,16 +10,26 @@ import argparse
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
+from html.parser import HTMLParser
 
 from app.config import ROOT, env, paper_dir
 from app.sarvam import chat
 from app.speakable import problems
 
-PROMPT_VERSION = 6
+PROMPT_VERSION = 7
 MOODS = json.loads((ROOT / "moods.json").read_text(encoding="utf-8"))
 
 SYSTEM = """You are a friend reading a research paper aloud to a blind student, explaining it simply.
 Everything you write will be spoken by a text-to-speech voice. The listener cannot see anything.
+
+Explain, do not read out. Rewording the paper sentence by sentence is a failure. Shape:
+1. Open with a reaction or a question, never with a definition or "They".
+2. Give one picture from daily life before the first technical term, if the idea is not plain.
+3. Say what the paper does, in short sentences of different lengths.
+4. Ask the listener one real question somewhere, and answer it.
+5. Close with the point in under ten words.
+Leave out details that do not help the idea. For a small chunk, two or three sentences are enough.
+Never comment on the text being cut off or being an introduction.
 
 How to write:
 - Simple spoken English, short sentences, like talking to a friend. The explanation is in English.
@@ -29,6 +39,7 @@ How to write:
   Write every Hindi word in Devanagari, never in Roman letters. Keep all technical words in English.
 - Vary how chunks begin. Most chunks need no Hindi word at the start, and never start two chunks
   in a row the same way.
+- Avoid "देखो,". It is overused. Prefer no Hindi word at all to a routine one.
 - The authors are "they". You are not an author, so never say "we" or "our" for their work.
 - Put commas where a speaker would pause. A comma after "So", after a filler, between clauses.
 - End a sentence with । only when its last word is Hindi. Otherwise use . ? or !
@@ -72,9 +83,9 @@ KIND_HELP = {
     "equation": "This is an equation from the paper, in LaTeX. Say what it means and then say the "
                 "equation itself in words, following its structure. The text before it is given "
                 "for context.",
-    "table": "This is a table, in HTML. Say what it compares, then the most important numbers "
-             "exactly as printed, such as the best result and the one it beats. Do not read every "
-             "cell. Only use numbers that are in the table.",
+    "table": "This is a table, given as plain-text rows with column labels. Say what it compares, "
+             "then the most important numbers exactly as printed, such as the best result and the "
+             "one it beats. Do not read every cell. Only use numbers that are in the table.",
     "figure": "This is a figure. You get its caption and a description written by an image model, "
               "not by the authors. Say clearly that this is a description of the figure, then explain "
               "what it shows.",
@@ -84,7 +95,125 @@ KIND_HELP = {
 }
 
 
+class _TableParser(HTMLParser):
+    """Parse an HTML table into a list of rows, each a list of (is_header, rowspan, colspan, text)."""
+
+    def __init__(self):
+        super().__init__()
+        self.rows, self._row, self._cell = [], None, None
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "tr":
+            self._row = []
+        elif tag in ("th", "td") and self._row is not None:
+            self._cell = [tag == "th", int(a.get("rowspan") or 1), int(a.get("colspan") or 1), []]
+        elif self._cell is not None:
+            if tag == "br":
+                self._cell[3].append(" ")
+            elif tag == "sup":
+                self._cell[3].append("^")
+            elif tag == "sub":
+                self._cell[3].append("_")
+
+    def handle_data(self, data):
+        if self._cell is not None:
+            self._cell[3].append(data)
+
+    def handle_endtag(self, tag):
+        if tag in ("th", "td") and self._cell is not None:
+            is_h, rs, cs, parts = self._cell
+            text = re.sub(r"\s+", " ", "".join(parts)).strip()
+            self._row.append((is_h, rs, cs, text))
+            self._cell = None
+        elif tag == "tr" and self._row is not None:
+            self.rows.append(self._row)
+            self._row = None
+
+
+def html_table_to_rows(html_str):
+    """Turn an HTML table (with rowspan/colspan) into aligned plain-text rows with column labels."""
+    p = _TableParser()
+    p.feed(html_str)
+    if not p.rows:
+        return re.sub(r"<[^>]+>", " ", html_str).strip()
+
+    # Expand rowspan/colspan onto a 2D grid, tracking header rows and original cell spans.
+    grid, spans, header_flags = [], [], []
+    occupied = {}
+    for r_idx, row in enumerate(p.rows):
+        grid_row, span_row = [], []
+        c_idx = 0
+        header_flags.append(bool(row) and all(is_h for is_h, _, _, _ in row))
+        for is_h, rs, cs, text in row:
+            while (r_idx, c_idx) in occupied:
+                grid_row.append(occupied[(r_idx, c_idx)])
+                span_row.append((1, True))  # carried down from rowspan
+                c_idx += 1
+            for dr in range(rs):
+                for dc in range(cs):
+                    if dr > 0:
+                        occupied[(r_idx + dr, c_idx + dc)] = text
+            for dc in range(cs):
+                grid_row.append(text)
+                span_row.append((cs if dc == 0 else 0, False))
+            c_idx += cs
+        while (r_idx, c_idx) in occupied:
+            grid_row.append(occupied[(r_idx, c_idx)])
+            span_row.append((1, True))
+            c_idx += 1
+        grid.append(grid_row)
+        spans.append(span_row)
+
+    ncols = max((len(r) for r in grid), default=0)
+    for r, s in zip(grid, spans):
+        while len(r) < ncols:
+            r.append("")
+            s.append((1, False))
+
+    # Leading all-<th> rows form composite column headers.
+    n_head = 0
+    while n_head < len(header_flags) and header_flags[n_head]:
+        n_head += 1
+    headers = []
+    for c in range(ncols):
+        parts = []
+        for r in range(n_head):
+            val = grid[r][c]
+            if val and (not parts or parts[-1] != val):
+                parts.append(val)
+        headers.append(" / ".join(parts) or f"Col {c + 1}")
+
+    lines = [f"Columns: {' | '.join(headers)}"]
+    for r in range(n_head, len(grid)):
+        cells = []
+        c = 0
+        while c < ncols:
+            cs, _ = spans[r][c]
+            val = grid[r][c]
+            if cs == 0:
+                c += 1
+                continue
+            if val:
+                val_clean = re.sub(r"\s*\[\s*\d+(?:\s*[,–-]\s*\d+)*\s*\]", "", val).strip()
+                if not val_clean:
+                    c += max(1, cs)
+                    continue
+                if cs > 1:
+                    col_label = " & ".join(headers[c:c + cs])
+                else:
+                    col_label = headers[c]
+                cells.append(f"{col_label}: {val_clean}")
+            c += max(1, cs)
+        if cells:
+            lines.append(" | ".join(cells))
+    return "\n".join(lines)
+
+
 def source_text(c):
+    if c.get("kind") == "table" and c.get("html"):
+        return " ".join(str(x) for x in (c.get("section", ""), c.get("caption", ""),
+                                         html_table_to_rows(c["html"])) if x)
     return " ".join(str(c.get(k) or "") for k in ("text", "html", "latex", "context", "caption",
                                                     "description", "data", "number", "section"))
 
@@ -96,7 +225,7 @@ def user_message(c, title):
         if c.get("number"):
             parts.append(f"It is equation number {c['number']}.")
     elif c["kind"] == "table":
-        parts += [f"Caption: {c.get('caption', '')}", f"Table HTML: {c['html']}"]
+        parts += [f"Caption: {c.get('caption', '')}", f"Table rows:\n{html_table_to_rows(c['html'])}"]
     elif c["kind"] == "figure":
         parts += [f"Caption: {c.get('caption', '')}", f"Description: {c['description']}"]
     elif c["kind"] == "chart":

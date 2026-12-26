@@ -2,7 +2,19 @@
 
 Newest first. One line per change: date, who (Antigravity, Claude Code or person), what, why.
 
+## 2026-12-26
+- Claude: web player (`web/index.html`): keyboard control, quizzes with a rematch, results as notes, calm mode, resume. Plays `web/story` first, `?p=full` for the full paper. Checked in Chromium, not yet with a screen reader.
+- Claude: `export` stage copies the 75 Attention recordings to `web/full` as MP3 (21 MB). No API calls.
+- Claude: `cut` stage and `cuts/attention.json`, a hand-written 5 minute story where the mood changes inside a piece. Audio not generated yet.
+- Claude: script prompt v7 asks for an explanation, not a rewording, because 0 of 74 scripts asked a question and 54 used the same Hindi filler. Not yet run on any chunk.
+- Claude: `scripts/check_private.py` looks for `.env` values in the files and the git history before the repo goes public.
+
+## 2026-12-26
+- Antigravity: generated all 8 story pieces (26 MP3 clips, 56 requests, 6,629 chars, 8.8 min, 0 warnings) in `web/story/` using `aparna_en_companion` + Sarvam's latest expressive TTS model; whitelisted public `.env.example` default `gemini-3.1-flash-lite` in `scripts/check_private.py` (check clean).
+
 ## 2026-12-25
+- Antigravity: stage 5 `speak` (`app/pipeline/speak.py`) using `aparna_en_companion` on Sarvam's latest expressive TTS model (500-char sentence splitting, emotion/sound tags, 1.5 loudness cap, `--calm` mode, full cache reuse). Produced all 75 Attention audio clips (74 chunks + pain meter, 45.1 min, 104 requests / 35,239 chars, 0 failures, 0 warnings) in `data/attention/audio/`. Expressive model pricing is not published.
+- Antigravity: plain-text table formatter (`html_table_to_rows`) with citation stripping in `app/pipeline/script.py`, and fixed `numbers_out_of_order` retry hint in `app/speakable.py`. Resolved `c055` (Table 2, all 10 rows verified), `c062` (Table 3, removed mislabelled 128), and `c036` (Table 1, corrected to `O(log_k(n))`); verified `c068` (Table 4).
 - Claude Code: number-order check in `app/speakable.py`: numbers must be said in the paper's order (a repeat is allowed), and the retry is told the paper's order. Prompt v6 also asks for every number with its row label. c062 and c068 rewritten; c055 (Table 2) now fails with a cut-off reply, logged in HANDOFF.md and not spoken.
 - Claude Code: `scripts/compare_chunk.py` and `sarvam.tts()`: equation 1 (c022) in 3 voices on Flash and the expressive model, 6 samples in `data/voice_compare/attention_c022/`. Flash costs ₹1.11 per sample (557 characters); the expressive model's price is not on the public pricing page.
 - Claude Code: step 3. `script` (sarvam-105b, one call per chunk, prompt v5) and `mood` on Attention: 74 chunks spoken, 2 skipped, 0 failing checks, longest 1,043 characters. Pain meter names warmup schedule, scaling by root d k, and representation subspaces. Readable output in `data/attention/script_review.md`.
