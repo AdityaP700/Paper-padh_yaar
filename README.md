@@ -1,6 +1,8 @@
 # Paper Padh, Yaar
 
-![Paper Padh, Yaar — interactive 5-card landing preview](docs/preview.png)
+![Paper Padh, Yaar — interactive demo preview](docs/demo.gif)
+
+[Watch full demo with sound (MP4)](docs/demo.mp4) · [Static screenshot](docs/preview.png)
 
 A voice that explains a research paper like a friend, then checks what stayed in your head.
 Built for the Sarvam Year-End Hackathon.
