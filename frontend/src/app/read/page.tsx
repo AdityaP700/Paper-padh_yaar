@@ -7,7 +7,6 @@ import { Header } from "@/components/Header";
 import { RoughIcon, RoughIconName } from "@/components/RoughIcons";
 import { Waveform } from "@/components/Waveform";
 import {
-  activeSentenceIndex,
   ClipRef,
   decodePeaksFromUrl,
   formatTime,
@@ -637,12 +636,52 @@ function ReaderPageInner() {
 
   const displayedText = activeClip ? activeClip.text : currentPiece?.text || "";
   const sentences = useMemo(() => splitSentences(displayedText), [displayedText]);
-  const activeSentence = useMemo(
-    () => activeSentenceIndex(sentences, currentTime, duration),
-    [sentences, currentTime, duration]
-  );
 
-  const headlineIdx = Math.max(0, Math.min(sentences.length - 1, activeSentence));
+  // Compute real speech-weighted progress [0..1] using decoded 200-bin audio peaks so pauses
+  // don't race ahead of the voice and every word highlights in lockstep with real speech.
+  const progress = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
+  const speechProgress = useMemo(() => {
+    if (duration <= 0 || currentTime <= 0) return 0;
+    if (progress >= 1) return 1;
+    if (!clipPeaks || clipPeaks.length < 10) return progress;
+    const n = clipPeaks.length;
+    // Floor slightly above 0 so silence still moves gently, but active speech carries the weight
+    let totalW = 0;
+    const cum = new Float64Array(n + 1);
+    for (let i = 0; i < n; i++) {
+      const w = clipPeaks[i] > 0.08 ? 0.25 + clipPeaks[i] : 0.06;
+      totalW += w;
+      cum[i + 1] = totalW;
+    }
+    if (totalW <= 0) return progress;
+    const exactBin = progress * n;
+    const lo = Math.min(n - 1, Math.floor(exactBin));
+    const frac = exactBin - lo;
+    const val = cum[lo] + frac * (cum[lo + 1] - cum[lo]);
+    return Math.max(0, Math.min(1, val / totalW));
+  }, [clipPeaks, progress, duration, currentTime]);
+
+  // Determine active sentence + exact word progress within that sentence from speechProgress
+  const { headlineIdx, sentenceWordProgress } = useMemo(() => {
+    if (!sentences.length) return { headlineIdx: 0, sentenceWordProgress: 0 };
+    if (currentTime <= 0 || duration <= 0) {
+      return { headlineIdx: 0, sentenceWordProgress: 0 };
+    }
+    const sizes = sentences.map((s) => Math.max(1, s.trim().length));
+    const total = sizes.reduce((a, b) => a + b, 0);
+    let target = speechProgress * total;
+    for (let i = 0; i < sizes.length; i++) {
+      if (target <= sizes[i] || i === sizes.length - 1) {
+        return {
+          headlineIdx: i,
+          sentenceWordProgress: Math.max(0, Math.min(1, target / sizes[i])),
+        };
+      }
+      target -= sizes[i];
+    }
+    return { headlineIdx: sentences.length - 1, sentenceWordProgress: 1 };
+  }, [sentences, speechProgress, currentTime, duration]);
+
   const headlineSentence = sentences[headlineIdx] || "";
   const headlineClauses = useMemo(() => {
     const parts = headlineSentence.split(/(,\s*)/);
@@ -654,16 +693,23 @@ function ReaderPageInner() {
     return out.length > 0 ? out : [headlineSentence];
   }, [headlineSentence]);
 
-  const progress = duration > 0 ? Math.min(1, currentTime / duration) : 0;
-  const sentenceProgress = useMemo(() => {
-    if (!sentences.length || duration <= 0) return 0.65;
-    const sizes = sentences.map((s) => Math.max(1, s.length));
-    const total = sizes.reduce((a, b) => a + b, 0);
-    const startChar = sizes.slice(0, headlineIdx).reduce((a, b) => a + b, 0);
-    const curChar = progress * total;
-    if (currentTime === 0) return 0.65;
-    return Math.max(0, Math.min(1, (curChar - startChar) / sizes[headlineIdx]));
-  }, [sentences, duration, headlineIdx, progress, currentTime]);
+  // Flatten clauses into individual words (preserving clause index for Line Tap)
+  const headlineWords = useMemo(() => {
+    const tokens: { text: string; clauseIdx: number; startRatio: number; endRatio: number }[] = [];
+    const totalChars = Math.max(1, headlineSentence.trim().length);
+    let cursor = 0;
+    headlineClauses.forEach((clause, cIdx) => {
+      const parts = clause.match(/\S+\s*/g) || [clause];
+      for (const word of parts) {
+        const len = Math.max(1, word.trim().length);
+        const startRatio = cursor / totalChars;
+        cursor += len;
+        const endRatio = Math.min(1, cursor / totalChars);
+        tokens.push({ text: word, clauseIdx: cIdx, startRatio, endRatio });
+      }
+    });
+    return tokens;
+  }, [headlineClauses, headlineSentence]);
 
   const totalSec = useMemo(() => {
     if (!paper || !peaksData) return 360;
@@ -841,32 +887,32 @@ function ReaderPageInner() {
                 </span>
               </p>
 
-              {/* Newsreader 40px sentence: spoken underlined #f2c230, unspoken at 28%, tapped phrase stays washed #ffe083 */}
+              {/* Newsreader 40px sentence: word-by-word yellow #f2c230 underline synced to speech energy */}
               <h1
-                className="pp-serif mt-3 mb-0 text-[28px] sm:text-[40px] leading-[1.18]"
+                className="pp-serif mt-3 mb-0 text-[28px] sm:text-[40px] leading-[1.22]"
                 style={{ letterSpacing: "-0.025em" }}
               >
-                {headlineClauses.map((clause, cIdx) => {
-                  const clauseEndRatio = (cIdx + 1) / headlineClauses.length;
-                  const isSpoken = clauseEndRatio <= sentenceProgress + 0.15;
-                  const isWashed = washedClauseIdx === cIdx;
+                {headlineWords.map((tok, wIdx) => {
+                  const isWashed = washedClauseIdx === tok.clauseIdx;
+                  const isSpoken =
+                    currentTime > 0 && sentenceWordProgress >= tok.startRatio;
                   return (
                     <span
-                      key={cIdx}
+                      key={wIdx}
                       role="button"
-                      tabIndex={0}
+                      tabIndex={wIdx === 0 ? 0 : -1}
                       data-tappable-clause="true"
                       onClick={() => {
-                        setWashedClauseIdx(cIdx);
+                        setWashedClauseIdx(tok.clauseIdx);
                         setTapOpen(true);
                       }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
-                          setWashedClauseIdx(cIdx);
+                          setWashedClauseIdx(tok.clauseIdx);
                           setTapOpen(true);
                         }
                       }}
-                      className={`cursor-pointer transition-colors ${
+                      className={`cursor-pointer transition-colors duration-100 ${
                         isWashed
                           ? "pp-tapped-phrase"
                           : isSpoken
@@ -874,7 +920,7 @@ function ReaderPageInner() {
                           : "pp-unspoken"
                       }`}
                     >
-                      {clause}
+                      {tok.text}
                     </span>
                   );
                 })}

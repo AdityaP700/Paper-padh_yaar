@@ -20,6 +20,7 @@ type DeckCard = {
   baseRotate: number;
   baseX: number;
   baseY: number;
+  peekX: number;
   depth: number;
   z: number;
   isFront?: boolean;
@@ -36,10 +37,11 @@ const DECK_CARDS: DeckCard[] = [
     color: "#cfbfff",
     icon: "chart",
     href: "/read/?i=5",
-    baseRotate: -16,
-    baseX: -66,
+    baseRotate: -13,
+    baseX: -54,
     baseY: 6,
-    depth: 1.35,
+    peekX: -94,
+    depth: 1.0,
     z: 1,
   },
   {
@@ -52,10 +54,11 @@ const DECK_CARDS: DeckCard[] = [
     color: "#a9d6ff",
     icon: "pencil",
     href: "/read/?i=3",
-    baseRotate: -8,
-    baseX: -32,
-    baseY: -2,
-    depth: 0.9,
+    baseRotate: -6.5,
+    baseX: -26,
+    baseY: 1,
+    peekX: -54,
+    depth: 0.7,
     z: 2,
   },
   {
@@ -68,10 +71,11 @@ const DECK_CARDS: DeckCard[] = [
     color: "#ffb7d3",
     icon: "book",
     href: "/read/?i=4",
-    baseRotate: 16,
-    baseX: 66,
+    baseRotate: 13,
+    baseX: 54,
     baseY: 6,
-    depth: 1.35,
+    peekX: 94,
+    depth: 1.0,
     z: 1,
   },
   {
@@ -84,10 +88,11 @@ const DECK_CARDS: DeckCard[] = [
     color: "#a5e8c4",
     icon: "wave",
     href: "/read/?i=2",
-    baseRotate: 8,
-    baseX: 32,
-    baseY: -2,
-    depth: 0.9,
+    baseRotate: 6.5,
+    baseX: 26,
+    baseY: 1,
+    peekX: 54,
+    depth: 0.7,
     z: 3,
   },
   {
@@ -103,7 +108,8 @@ const DECK_CARDS: DeckCard[] = [
     baseRotate: -1.5,
     baseX: 0,
     baseY: 0,
-    depth: 0.45,
+    peekX: 0,
+    depth: 0.35,
     z: 5,
     isFront: true,
   },
@@ -140,7 +146,7 @@ export default function HomePage() {
       />
 
       <main className="flex-1 w-full max-w-[1160px] mx-auto px-5 pt-2 pb-10 flex flex-col items-center justify-center text-center">
-        {/* Interactive 5-card cursor-reactive stage */}
+        {/* Smooth blooming 5-card stage */}
         <div
           ref={stageRef}
           onPointerMove={handlePointerMove}
@@ -151,18 +157,31 @@ export default function HomePage() {
           <div className="pp-fan-deck">
             {DECK_CARDS.map((card, i) => {
               const isHovered = hoveredId === card.id;
-              const spreadX = pointer.active ? pointer.x * 16 * card.depth : 0;
-              const spreadY = pointer.active ? pointer.y * 8 * card.depth : 0;
-              const spreadRot = pointer.active ? pointer.x * 5 * card.depth : 0;
+              const anyHovered = hoveredId !== null;
+              const isFront = Boolean(card.isFront);
 
-              // Gently spread side cards outward when cursor is over the stage
-              const fanBoost = pointer.active && !card.isFront ? Math.sign(card.baseX) * 14 : 0;
+              // Gentle organic bloom: deck breathes open smoothly when cursor enters
+              const cursorX = pointer.active ? pointer.x * 8 * card.depth : 0;
+              const cursorY = pointer.active ? pointer.y * 5 * card.depth : 0;
+              const cursorRot = pointer.active ? pointer.x * 2.5 * card.depth : 0;
 
-              const tx = card.baseX + fanBoost + spreadX;
-              const ty = card.baseY + spreadY + (isHovered ? -14 : 0);
-              const rot = isHovered ? 0 : card.baseRotate + spreadRot;
-              const scale = isHovered ? 1.03 : 1;
-              const dimOthers = hoveredId !== null && !isHovered;
+              let tx = (pointer.active ? (card.baseX + card.peekX) * 0.5 : card.baseX) + cursorX;
+              let ty = card.baseY + cursorY;
+              let rot = card.baseRotate + cursorRot;
+              let scale = 1;
+
+              if (isHovered) {
+                // Hovered card grows calmly outward and lifts into focus
+                tx = isFront ? cursorX * 0.4 : card.peekX * 0.85;
+                ty = isFront ? -10 : -22;
+                rot = isFront ? 0 : card.baseRotate * 0.35;
+                scale = 1.045;
+              } else if (anyHovered) {
+                // Non-hovered cards gently step aside and recede slightly
+                scale = 0.985;
+              }
+
+              const showBody = isFront || isHovered;
 
               return (
                 <button
@@ -178,9 +197,9 @@ export default function HomePage() {
                     {
                       backgroundColor: card.color,
                       zIndex: isHovered ? 20 : card.z,
-                      opacity: dimOthers ? 0.92 : 1,
+                      opacity: anyHovered && !isHovered ? 0.88 : 1,
                       boxShadow: isHovered
-                        ? "0 22px 40px rgba(9, 9, 11, 0.16)"
+                        ? "0 24px 44px rgba(9, 9, 11, 0.18)"
                         : "0 14px 26px rgba(9, 9, 11, 0.12)",
                       transform: `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) rotate(${rot.toFixed(1)}deg) scale(${scale})`,
                       "--rest-transform": `translate(${card.baseX}px, ${card.baseY}px) rotate(${card.baseRotate}deg)`,
@@ -190,7 +209,10 @@ export default function HomePage() {
                 >
                   <RoughIcon name={card.icon} className="pp-card-icon" />
 
-                  <div>
+                  <div
+                    className="transition-opacity duration-200"
+                    style={{ opacity: showBody ? 1 : 0 }}
+                  >
                     <p className="pp-meta m-0">{card.meta}</p>
                     <h2 className="pp-serif pp-card-title text-[24px] sm:text-[26px] leading-[1.06] text-[#09090b] mt-2 mb-0">
                       {card.title}
@@ -201,7 +223,10 @@ export default function HomePage() {
                     </p>
                   </div>
 
-                  <div className="flex items-center justify-between text-[11px] text-[#09090b]/60 pt-3 w-full">
+                  <div
+                    className="flex items-center justify-between text-[11px] text-[#09090b]/60 pt-3 w-full transition-opacity duration-200"
+                    style={{ opacity: showBody ? 1 : 0 }}
+                  >
                     <span>{card.footerLeft}</span>
                     <span>{card.footerRight}</span>
                   </div>
