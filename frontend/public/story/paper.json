@@ -76,7 +76,7 @@
    "section": "The scary equation",
    "mood": "scream",
    "level": 5,
-   "text": "नहीं! Not an equation! Okay. Breathe. It is only four small moves. Move one. Take the query, and multiply it with every key. That gives scores. A big score means a good match. Move two. Divide every score by the square root of d k, the size of the key. Move three, softmax. It turns the scores into shares, and the shares add up to one. Move four. Use those shares to mix the values. Done! But why divide at all? Here is my example. On a group call, one mic is far too loud, and you cannot hear anybody else. Huge scores do that to softmax. Dividing turns the volume down, so the model can keep learning. So here is the full equation. Softmax of, Q times K transpose, divided by the square root of d k, and all of that times V. See? You already understood it.",
+   "text": "नहीं! Not an equation! Okay. Breathe. It is only four small moves. Move one. Take the query, and multiply it with every key. That gives scores. A big score means a good match. Move two. Divide every score by the square root of d k, the size of the key. Move three, softmax. It turns the scores into shares, and the shares add up to one. Move four. Use those shares to mix the values. Done! But why divide at all? Here is my example. On a group call, one mic is far too loud, and you cannot hear anybody else. They suspect huge scores do that to softmax. Dividing turns the volume down, so the model can keep learning. So here is the full equation. Softmax of, Q times K transpose, divided by the square root of d k, and all of that times V. See? You already understood it.",
    "audio": "audio/s4.mp3",
    "calm": "audio/s4_calm.mp3",
    "again": {

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Header } from "@/components/Header";
 import { RoughIcon, RoughIconName } from "@/components/RoughIcons";
-import { readProgress } from "@/lib/audio";
+import { loadPaperBundle, readProgress } from "@/lib/audio";
 import { playCardHover, playCardOpen, readSfxEnabled, writeSfxEnabled } from "@/lib/sound";
 
 type LibraryPaper = {
@@ -13,9 +13,6 @@ type LibraryPaper = {
   meta: string;
   title: string;
   peek: string;
-  leftFooter: string;
-  rightFooter: string;
-  progress: number;
   color: string;
   rotate: string;
   offsetTop: string;
@@ -29,9 +26,6 @@ const LIBRARY_PAPERS: LibraryPaper[] = [
     meta: "ARXIV · 1706.03762",
     title: "Attention Is All You Need",
     peek: "Recurrence hata, attention laao.",
-    leftFooter: "3 / 3 ideas",
-    rightFooter: "done",
-    progress: 1,
     color: "#d5ee84",
     rotate: "-2deg",
     offsetTop: "0px",
@@ -43,9 +37,6 @@ const LIBRARY_PAPERS: LibraryPaper[] = [
     meta: "ARXIV · 2106.09685",
     title: "LoRA",
     peek: "Model freeze karo, chhota delta seekho.",
-    leftFooter: "2 / 4 ideas",
-    rightFooter: "4 min left",
-    progress: 0.5,
     color: "#a9d6ff",
     rotate: "1.2deg",
     offsetTop: "20px",
@@ -57,9 +48,6 @@ const LIBRARY_PAPERS: LibraryPaper[] = [
     meta: "ARXIV · 2201.11903",
     title: "Chain-of-Thought",
     peek: "Pehle steps likhwao, phir jawab.",
-    leftFooter: "0 / 5 ideas",
-    rightFooter: "9 min",
-    progress: 0,
     color: "#ffb7d3",
     rotate: "-1deg",
     offsetTop: "-6px",
@@ -72,10 +60,36 @@ export default function LibraryPage() {
   const router = useRouter();
   const [toast, setToast] = useState("");
   const [soundOn, setSoundOn] = useState(true);
+  const [totalIdeas, setTotalIdeas] = useState<number>(8);
+  const [heardIdeas, setHeardIdeas] = useState<number>(0);
+  const [totalMin, setTotalMin] = useState<number>(6);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setSoundOn(readSfxEnabled());
+    let alive = true;
+    loadPaperBundle("story")
+      .then((b) => {
+        if (!alive) return;
+        const count = b.paper.pieces.length;
+        setTotalIdeas(count);
+        const prog = readProgress(b.paper.id);
+        const clamped = Math.max(0, Math.min(count, prog.i || 0));
+        setHeardIdeas(clamped);
+        const secs = b.paper.pieces.reduce(
+          (s, p) => s + (p.audio ? b.peaks.durations[p.audio] || 0 : 0),
+          0
+        );
+        if (secs > 0) setTotalMin(Math.max(1, Math.round(secs / 60)));
+      })
+      .catch(() => {
+        const prog = readProgress("attention-story");
+        if (alive) setHeardIdeas(Math.max(0, prog.i || 0));
+      });
+    return () => {
+      alive = false;
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
   }, []);
 
   const toggleSound = () => {
@@ -93,12 +107,6 @@ export default function LibraryPage() {
     toastTimerRef.current = setTimeout(() => setToast(""), 2800);
   };
 
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    };
-  }, []);
-
   const handleCardClick = (item: LibraryPaper) => {
     if (!item.ready) {
       playCardHover(0, soundOn);
@@ -110,6 +118,9 @@ export default function LibraryPage() {
     const saved = Math.max(0, prog.i || 0);
     router.push(saved > 0 ? `/read/?i=${saved}` : "/read/");
   };
+
+  const progressRatio = totalIdeas > 0 ? Math.min(1, heardIdeas / totalIdeas) : 0;
+  const readyCount = LIBRARY_PAPERS.filter((p) => p.ready).length;
 
   return (
     <div className="min-h-dvh bg-[#fdf9ef] text-[#09090b] flex flex-col">
@@ -140,7 +151,7 @@ export default function LibraryPage() {
           All ideas
         </h1>
         <p className="mt-2.5 text-[15px] text-[#55555c] m-0">
-          4 papers, 14 ideas, sab tumhare pace pe.
+          {readyCount} paper ready, {totalIdeas} ideas, sab tumhare pace pe.
         </p>
 
         <section className="pp-library-grid" aria-label="Paper library">
@@ -173,29 +184,35 @@ export default function LibraryPage() {
               </div>
 
               <div className="pt-4 w-full">
-                {/* Card status: 6px solid dot + Ready, or hollow dot + Aa raha hai */}
-                <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#09090b]/80 mb-2.5">
-                  <span
-                    aria-hidden="true"
-                    className={
-                      item.ready
-                        ? "w-[6px] h-[6px] rounded-full bg-[#09090b] inline-block shrink-0"
-                        : "w-[6px] h-[6px] rounded-full border-[1.5px] border-[#09090b] bg-transparent inline-block shrink-0"
-                    }
-                  />
-                  <span>{item.ready ? "Ready" : "Aa raha hai"}</span>
-                </div>
-
-                <div className="flex items-center justify-between text-[11px] text-[#09090b]/65 mb-2">
-                  <span>{item.leftFooter}</span>
-                  <span>{item.rightFooter}</span>
-                </div>
-                <div className="h-[3px] w-full rounded-full bg-[#09090b]/15 overflow-hidden">
-                  <div
-                    className="h-full bg-[#09090b] rounded-full"
-                    style={{ width: `${Math.round(item.progress * 100)}%` }}
-                  />
-                </div>
+                {item.ready ? (
+                  <>
+                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#09090b]/80 mb-2.5">
+                      <span
+                        aria-hidden="true"
+                        className="w-[6px] h-[6px] rounded-full bg-[#09090b] inline-block shrink-0"
+                      />
+                      <span>Ready</span>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-[#09090b]/65 mb-2 tabular-nums">
+                      <span>{heardIdeas} / {totalIdeas} ideas</span>
+                      <span>{heardIdeas >= totalIdeas ? "done" : `${totalMin} min`}</span>
+                    </div>
+                    <div className="h-[3px] w-full rounded-full bg-[#09090b]/15 overflow-hidden">
+                      <div
+                        className="h-full bg-[#09090b] rounded-full"
+                        style={{ width: `${Math.round(progressRatio * 100)}%` }}
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#09090b]/75">
+                    <span
+                      aria-hidden="true"
+                      className="w-[6px] h-[6px] rounded-full border-[1.5px] border-[#09090b] bg-transparent inline-block shrink-0"
+                    />
+                    <span>Coming soon</span>
+                  </div>
+                )}
               </div>
             </button>
           ))}

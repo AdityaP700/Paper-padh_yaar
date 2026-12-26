@@ -286,7 +286,7 @@ export default function HomePage() {
           </h1>
 
           <p className="mt-3.5 text-[16px] sm:text-[17px] leading-[1.55] text-[#55555c] max-w-[44ch] mx-auto">
-            Drop a paper in. It reads it back, one idea at a time, and stops when you say samjha nahi.
+            Listen to Attention Is All You Need, one idea at a time. Tap any line or say samjha nahi when something feels dense.
           </p>
 
           <div className="mt-6">

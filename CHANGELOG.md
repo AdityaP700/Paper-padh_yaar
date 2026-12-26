@@ -3,6 +3,7 @@
 Newest first. One line per change: date, who (Antigravity, Claude Code or person), what, why.
 
 ## 2026-12-26
+- Antigravity: Step 2 honest live app: replaced fake Library counts/progress with real `readProgress` (`0 / 8 ideas` on fresh profile, `"1 paper ready, 8 ideas"`, `"Coming soon"` only on unready papers), updated Home subline to match what works today, hedged `s4` in `cuts/attention.json` (`"They suspect huge scores do that to softmax"`), re-recorded 1 changed TTS line, updated `peaks.json`, and rebuilt `frontend/out/`.
 - Antigravity: Step 1 certainty voice test (`scripts/certainty_test.py`): generated 12 clips (2 Attention claims x 3 levels x 2 versions A/B, 1,066 chars, 0 warnings) and blind keyboard test page in `data/certainty_test/index.html` with separate A/B confusion matrices and copyable results.
 - Claude: "ask a doubt" (`server.py`, `app/doubt.py`, Saaras in `app/sarvam.py`, player keys A and M): answers from the paper, asks one question back, capped per visitor and per day. Tested with a fake Sarvam, not yet with the real one.
 - Claude: web player (`web/index.html`): keyboard control, quizzes with a rematch, results as notes, calm mode, resume. Plays `web/story` first, `?p=full` for the full paper. Checked in Chromium, not yet with a screen reader.
