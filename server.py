@@ -341,7 +341,6 @@ def _generate_podcast(title: str, section: str, text: str, lang: str = "en-IN") 
             [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}],
             max_tokens=8000,
             temperature=0.4,
-            reasoning_effort="low",
         )
         m = re.search(r"\{.*\}", raw_reply, re.S)
         parsed = json.loads(m.group(0) if m else raw_reply)

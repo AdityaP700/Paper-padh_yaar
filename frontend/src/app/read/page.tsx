@@ -77,6 +77,7 @@ const SHORTCUT_ITEMS: { keys: string; label: string }[] = [
   { keys: "1 / 2 / 3", label: "Pakka ya kachcha" },
   { keys: "S", label: "Samjha nahi" },
   { keys: "A", label: "Ask a doubt" },
+  { keys: "M", label: "Speak a doubt via Saaras" },
   { keys: "G", label: "Audio guide" },
   { keys: "C", label: "Calm mode" },
   { keys: "Esc", label: "Close" },
@@ -188,11 +189,17 @@ function ReaderPageInner() {
   } | null>(null);
   const [gradeError, setGradeError] = useState("");
   const [loadStepIdx, setLoadStepIdx] = useState(0);
+  const [micRecording, setMicRecording] = useState(false);
+  const [micBusy, setMicBusy] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [tourStep, setTourStep] = useState<number | null>(null);
   const [toastMsg, setToastMsg] = useState("");
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const doubtAudioRef = useRef<HTMLAudioElement | null>(null);
+  const micRecorderRef = useRef<MediaRecorder | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const micTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const micChunksRef = useRef<Blob[]>([]);
 
   // 2-Host Chai-Pe-Charcha Podcast state
   const [podcastLang, setPodcastLang] = useState<string>("en-IN");
@@ -1017,33 +1024,35 @@ function ReaderPageInner() {
     startPodcastPlayback(podcastAudioUrl);
   }, [podcastAudioUrl, startPodcastPlayback]);
 
-  const generatePodcast = useCallback(async () => {
-    if (!paper || !currentPiece || podcastLoading) return;
-    if (audioRef.current && !audioRef.current.paused) {
-      audioRef.current.pause();
-      setPlaying(false);
-    }
-    if (podcastAudioRef.current) {
-      podcastAudioRef.current.pause();
-      podcastAudioRef.current = null;
-      setPodcastPlaying(false);
-    }
-    setPodcastLoading(true);
-    setPodcastError("");
-    setPodcastTurns([]);
-    setPodcastAudioUrl("");
+  const generatePodcast = useCallback(
+    async (overrideLang?: string) => {
+      if (!paper || !currentPiece || podcastLoading) return;
+      const targetLang = overrideLang || podcastLang;
+      if (audioRef.current && !audioRef.current.paused) {
+        audioRef.current.pause();
+        setPlaying(false);
+      }
+      if (podcastAudioRef.current) {
+        podcastAudioRef.current.pause();
+        podcastAudioRef.current = null;
+        setPodcastPlaying(false);
+      }
+      setPodcastLoading(true);
+      setPodcastError("");
+      setPodcastTurns([]);
+      setPodcastAudioUrl("");
 
-    try {
-      const res = await fetch("/api/podcast", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: paper.title,
-          section: currentPiece.section,
-          text: currentPiece.text,
-          lang: podcastLang,
-        }),
-      });
+      try {
+        const res = await fetch("/api/podcast", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: paper.title,
+            section: currentPiece.section,
+            text: currentPiece.text,
+            lang: targetLang,
+          }),
+        });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setPodcastError(
@@ -1316,7 +1325,164 @@ function ReaderPageInner() {
     }
   }, [doubtReply, checkInput, gradeLoading, announce, playDoubtAudio]);
 
-  // Keyboard map: ArrowLeft/ArrowRight + full web/index.html parity + 1/2/3 Pakka ya kachcha + A doubt + ? shortcuts
+  const cleanupMic = useCallback(() => {
+    if (micTimeoutRef.current) {
+      clearTimeout(micTimeoutRef.current);
+      micTimeoutRef.current = null;
+    }
+    if (micRecorderRef.current) {
+      micRecorderRef.current.onstop = null;
+      micRecorderRef.current.ondataavailable = null;
+      if (micRecorderRef.current.state !== "inactive") {
+        try {
+          micRecorderRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+      micRecorderRef.current = null;
+    }
+    if (micStreamRef.current) {
+      micStreamRef.current.getTracks().forEach((t) => t.stop());
+      micStreamRef.current = null;
+    }
+    micChunksRef.current = [];
+    setMicRecording(false);
+  }, []);
+
+  // Clean up mic on unmount or when leaving the Ask-a-Doubt drawer
+  useEffect(() => {
+    if (drawerMode !== "doubt") cleanupMic();
+  }, [drawerMode, cleanupMic]);
+
+  useEffect(() => {
+    return () => cleanupMic();
+  }, [cleanupMic]);
+
+  const toggleMicRecording = useCallback(async () => {
+    if (micBusy || doubtLoading) return;
+
+    // If currently recording, stop to trigger transcription & submission
+    if (micRecording && micRecorderRef.current && micRecorderRef.current.state !== "inactive") {
+      if (micTimeoutRef.current) {
+        clearTimeout(micTimeoutRef.current);
+        micTimeoutRef.current = null;
+      }
+      try {
+        micRecorderRef.current.stop();
+      } catch {
+        cleanupMic();
+      }
+      return;
+    }
+
+    // Pause main paper audio cleanly before recording
+    if (audioRef.current && !audioRef.current.paused) {
+      audioRef.current.pause();
+      setPlaying(false);
+    }
+    setShortcutsOpen(false);
+    setDrawerMode("doubt");
+    setDoubtError("");
+
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setDoubtError("Mic not available in this browser — type your doubt instead.");
+      return;
+    }
+
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      setDoubtError("Mic permission denied — type your doubt instead.");
+      return;
+    }
+
+    try {
+      const recorder = new MediaRecorder(stream);
+      micStreamRef.current = stream;
+      micRecorderRef.current = recorder;
+      micChunksRef.current = [];
+
+      recorder.ondataavailable = (ev: BlobEvent) => {
+        if (ev.data && ev.data.size > 0) micChunksRef.current.push(ev.data);
+      };
+
+      recorder.onstop = async () => {
+        if (micTimeoutRef.current) {
+          clearTimeout(micTimeoutRef.current);
+          micTimeoutRef.current = null;
+        }
+        stream.getTracks().forEach((t) => t.stop());
+        micStreamRef.current = null;
+        micRecorderRef.current = null;
+        setMicRecording(false);
+
+        const chunks = micChunksRef.current;
+        micChunksRef.current = [];
+        if (!chunks.length) return;
+
+        const mime = (recorder.mimeType || "audio/webm").split(";")[0];
+        const blob = new Blob(chunks, { type: mime });
+
+        setMicBusy(true);
+        announce("Saaras listening to your voice…");
+        try {
+          const base64 = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => {
+              const res = typeof reader.result === "string" ? reader.result : "";
+              resolve(res.includes(",") ? res.split(",")[1] : res);
+            };
+            reader.onerror = () => reject(new Error("read failed"));
+            reader.readAsDataURL(blob);
+          });
+
+          const res = await fetch("/api/hear", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ audio: base64, mime }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            setDoubtError(
+              (typeof data.error === "string" && data.error.trim()) ||
+                `Could not transcribe voice (${res.status}). Try typing instead.`
+            );
+            return;
+          }
+          const transcribed = typeof data.text === "string" ? data.text.trim() : "";
+          if (!transcribed) {
+            setDoubtError("Could not hear speech clearly — try again or type your doubt.");
+            return;
+          }
+          setDoubtInput(transcribed);
+          await submitDoubt(transcribed);
+        } catch {
+          setDoubtError(
+            "Voice transcription runs when connected to the local Python server (python server.py)."
+          );
+        } finally {
+          setMicBusy(false);
+        }
+      };
+
+      recorder.start();
+      setMicRecording(true);
+      announce("Recording started. Speak your doubt, then press M to send.");
+
+      micTimeoutRef.current = setTimeout(() => {
+        if (micRecorderRef.current && micRecorderRef.current.state !== "inactive") {
+          micRecorderRef.current.stop();
+        }
+      }, 20_000);
+    } catch {
+      stream.getTracks().forEach((t) => t.stop());
+      setDoubtError("Could not start voice recording — type your doubt instead.");
+    }
+  }, [micBusy, doubtLoading, micRecording, cleanupMic, announce, submitDoubt]);
+
+  // Keyboard map: ArrowLeft/ArrowRight + full web/index.html parity + 1/2/3 Pakka ya kachcha + A doubt + M mic + ? shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1396,6 +1562,10 @@ function ReaderPageInner() {
         setShortcutsOpen(false);
         setDrawerMode((prev) => (prev === "doubt" ? null : "doubt"));
       }
+      else if (k === "m") {
+        e.preventDefault();
+        toggleMicRecording();
+      }
       else if (k === "g") { e.preventDefault(); handleAudioGuide(); }
       else if (k === "r") { e.preventDefault(); goTo(idx, true, { pushHistory: false }); }
       else if (k === "c") { e.preventDefault(); toggleCalm(); }
@@ -1416,7 +1586,7 @@ function ReaderPageInner() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     lettersOn, quizOpen, currentPiece, certaintyGuesses, idx, paperParam, legacyMode, isLive, router, tapOpen, drawerMode, shortcutsOpen, tourStep, closeTour,
-    handleBack, handleForward, handlePlayPause, handleSeekBy, handleAnswer, handleCertaintyGuess, goTo, handleNextHard, handleAudioGuide, toggleCalm, announce,
+    handleBack, handleForward, handlePlayPause, handleSeekBy, handleAnswer, handleCertaintyGuess, goTo, handleNextHard, handleAudioGuide, toggleMicRecording, toggleCalm, announce,
   ]);
 
   const displayedText = activeClip ? activeClip.text : currentPiece?.text || "";
@@ -2205,25 +2375,57 @@ function ReaderPageInner() {
                       e.preventDefault();
                       submitDoubt(doubtInput);
                     }}
-                    className="mt-4 flex items-center gap-2"
+                    className="mt-4 flex flex-col gap-2"
                   >
-                    <input
-                      type="text"
-                      value={doubtInput}
-                      onChange={(e) => setDoubtInput(e.target.value)}
-                      placeholder="Is chapter ke baare mein koi bhi sawaal pucho…"
-                      aria-label="Type your doubt"
-                      maxLength={300}
-                      autoFocus
-                      className="flex-1 min-w-0 px-3.5 py-2 rounded-[10px] border-[1.5px] border-[#09090b] bg-white text-[13px] text-[#09090b] placeholder:text-[#55555c]/70"
-                    />
-                    <button
-                      type="submit"
-                      disabled={doubtLoading || !doubtInput.trim()}
-                      className="px-4 py-2 rounded-[10px] bg-[#09090b] text-[#fdf9ef] border-[1.5px] border-[#09090b] pp-serif text-[14px] cursor-pointer shrink-0 disabled:opacity-45"
-                    >
-                      {doubtLoading ? "Soch raha…" : "Pucho"}
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={doubtInput}
+                        onChange={(e) => setDoubtInput(e.target.value)}
+                        placeholder="Is chapter ke baare mein koi bhi sawaal pucho…"
+                        aria-label="Type your doubt"
+                        maxLength={300}
+                        autoFocus
+                        className="flex-1 min-w-0 px-3.5 py-2 rounded-[10px] border-[1.5px] border-[#09090b] bg-white text-[13px] text-[#09090b] placeholder:text-[#55555c]/70"
+                      />
+                      <button
+                        type="submit"
+                        disabled={doubtLoading || micBusy || !doubtInput.trim()}
+                        className="px-4 py-2 rounded-[10px] bg-[#09090b] text-[#fdf9ef] border-[1.5px] border-[#09090b] pp-serif text-[14px] cursor-pointer shrink-0 disabled:opacity-45"
+                      >
+                        {doubtLoading ? "Soch raha…" : "Pucho"}
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        aria-pressed={micRecording}
+                        disabled={micBusy || doubtLoading}
+                        onClick={toggleMicRecording}
+                        className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border-[1.5px] border-[#09090b] text-[12px] font-medium cursor-pointer transition-colors disabled:opacity-45 ${
+                          micRecording
+                            ? "bg-[#09090b] text-[#fdf9ef]"
+                            : "bg-transparent text-[#09090b] hover:bg-[#ffe083]"
+                        }`}
+                      >
+                        {micRecording && (
+                          <span
+                            aria-hidden="true"
+                            className="w-2 h-2 rounded-full bg-[#ffe083] motion-safe:animate-pulse shrink-0"
+                          />
+                        )}
+                        <span>{micRecording ? "Stop & send (M)" : "Speak (M)"}</span>
+                      </button>
+                      {micBusy && (
+                        <span
+                          role="status"
+                          aria-live="polite"
+                          className="text-[12px] font-medium text-[#09090b] motion-safe:animate-pulse"
+                        >
+                          Saaras listening to your voice…
+                        </span>
+                      )}
+                    </div>
                   </form>
 
                   {doubtLoading && (
@@ -2430,7 +2632,18 @@ function ReaderPageInner() {
                           type="button"
                           aria-pressed={active}
                           disabled={podcastLoading}
-                          onClick={() => setPodcastLang(lang.code)}
+                          onClick={() => {
+                            setPodcastLang(lang.code);
+                            setPodcastError("");
+                            if (podcastAudioRef.current) {
+                              podcastAudioRef.current.pause();
+                              podcastAudioRef.current = null;
+                              setPodcastPlaying(false);
+                            }
+                            if (podcastTurns.length > 0 && lang.code !== podcastLang) {
+                              generatePodcast(lang.code);
+                            }
+                          }}
                           className={`px-3 py-1 rounded-full border-[1.5px] border-[#09090b] text-[12px] font-medium cursor-pointer transition-colors disabled:opacity-50 ${
                             active
                               ? "bg-[#09090b] text-[#fdf9ef]"
@@ -2447,12 +2660,14 @@ function ReaderPageInner() {
                     <button
                       type="button"
                       disabled={podcastLoading}
-                      onClick={generatePodcast}
+                      onClick={() => generatePodcast()}
                       className="px-4 py-2 rounded-[10px] bg-[#09090b] text-[#fdf9ef] border-[1.5px] border-[#09090b] pp-serif text-[14px] cursor-pointer disabled:opacity-55"
                     >
                       {podcastLoading
                         ? "Writing banter & recording Aparna + Shubh…"
-                        : "Generate 2-host audio"}
+                        : `Generate ${
+                            PODCAST_LANGS.find((l) => l.code === podcastLang)?.label || "Hinglish"
+                          } 2-host audio`}
                     </button>
 
                     {podcastAudioUrl && (
