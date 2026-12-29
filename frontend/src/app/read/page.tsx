@@ -200,6 +200,16 @@ function ReaderPageInner() {
   const micStreamRef = useRef<MediaStream | null>(null);
   const micTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const micChunksRef = useRef<Blob[]>([]);
+  const speechRecRef = useRef<{
+    continuous: boolean;
+    interimResults: boolean;
+    lang: string;
+    onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript?: string }>> }) => void) | null;
+    onerror: (() => void) | null;
+    start: () => void;
+    stop: () => void;
+  } | null>(null);
+  const liveTranscriptRef = useRef("");
 
   // 2-Host Chai-Pe-Charcha Podcast state
   const [podcastLang, setPodcastLang] = useState<string>("en-IN");
@@ -1325,11 +1335,25 @@ function ReaderPageInner() {
     }
   }, [doubtReply, checkInput, gradeLoading, announce, playDoubtAudio]);
 
+  const stopSpeechRec = useCallback(() => {
+    if (speechRecRef.current) {
+      speechRecRef.current.onresult = null;
+      speechRecRef.current.onerror = null;
+      try {
+        speechRecRef.current.stop();
+      } catch {
+        // ignore
+      }
+      speechRecRef.current = null;
+    }
+  }, []);
+
   const cleanupMic = useCallback(() => {
     if (micTimeoutRef.current) {
       clearTimeout(micTimeoutRef.current);
       micTimeoutRef.current = null;
     }
+    stopSpeechRec();
     if (micRecorderRef.current) {
       micRecorderRef.current.onstop = null;
       micRecorderRef.current.ondataavailable = null;
@@ -1347,8 +1371,9 @@ function ReaderPageInner() {
       micStreamRef.current = null;
     }
     micChunksRef.current = [];
+    liveTranscriptRef.current = "";
     setMicRecording(false);
-  }, []);
+  }, [stopSpeechRec]);
 
   // Clean up mic on unmount or when leaving the Ask-a-Doubt drawer
   useEffect(() => {
@@ -1368,6 +1393,7 @@ function ReaderPageInner() {
         clearTimeout(micTimeoutRef.current);
         micTimeoutRef.current = null;
       }
+      stopSpeechRec();
       try {
         micRecorderRef.current.stop();
       } catch {
@@ -1384,6 +1410,7 @@ function ReaderPageInner() {
     setShortcutsOpen(false);
     setDrawerMode("doubt");
     setDoubtError("");
+    liveTranscriptRef.current = "";
 
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       setDoubtError("Mic not available in this browser — type your doubt instead.");
@@ -1404,6 +1431,40 @@ function ReaderPageInner() {
       micRecorderRef.current = recorder;
       micChunksRef.current = [];
 
+      // Start live browser SpeechRecognition in parallel so words stream into doubtInput in real time
+      type SpeechRecCtor = new () => NonNullable<typeof speechRecRef.current>;
+      const win = window as unknown as {
+        SpeechRecognition?: SpeechRecCtor;
+        webkitSpeechRecognition?: SpeechRecCtor;
+      };
+      const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+      if (SpeechRec) {
+        try {
+          const rec = new SpeechRec();
+          rec.continuous = true;
+          rec.interimResults = true;
+          rec.lang = "en-IN";
+          rec.onresult = (ev) => {
+            const liveText = Array.from(ev.results)
+              .map((r) => r[0]?.transcript || "")
+              .join(" ")
+              .replace(/\s+/g, " ")
+              .trim();
+            if (liveText) {
+              liveTranscriptRef.current = liveText;
+              setDoubtInput(liveText);
+            }
+          };
+          rec.onerror = () => {
+            // Silently ignore browser speech recognition hiccups; Saaras STT still handles the recording
+          };
+          speechRecRef.current = rec;
+          rec.start();
+        } catch {
+          // Ignore if SpeechRecognition cannot start alongside MediaRecorder
+        }
+      }
+
       recorder.ondataavailable = (ev: BlobEvent) => {
         if (ev.data && ev.data.size > 0) micChunksRef.current.push(ev.data);
       };
@@ -1413,6 +1474,7 @@ function ReaderPageInner() {
           clearTimeout(micTimeoutRef.current);
           micTimeoutRef.current = null;
         }
+        stopSpeechRec();
         stream.getTracks().forEach((t) => t.stop());
         micStreamRef.current = null;
         micRecorderRef.current = null;
@@ -1420,7 +1482,14 @@ function ReaderPageInner() {
 
         const chunks = micChunksRef.current;
         micChunksRef.current = [];
-        if (!chunks.length) return;
+        const fallbackLive = liveTranscriptRef.current.trim();
+        if (!chunks.length) {
+          if (fallbackLive) {
+            setDoubtInput(fallbackLive);
+            await submitDoubt(fallbackLive);
+          }
+          return;
+        }
 
         const mime = (recorder.mimeType || "audio/webm").split(";")[0];
         const blob = new Blob(chunks, { type: mime });
@@ -1444,6 +1513,17 @@ function ReaderPageInner() {
             body: JSON.stringify({ audio: base64, mime }),
           });
           const data = await res.json().catch(() => ({}));
+          if (res.ok && typeof data.text === "string" && data.text.trim()) {
+            const transcribed = data.text.trim();
+            setDoubtInput(transcribed);
+            await submitDoubt(transcribed);
+            return;
+          }
+          if (fallbackLive) {
+            setDoubtInput(fallbackLive);
+            await submitDoubt(fallbackLive);
+            return;
+          }
           if (!res.ok) {
             setDoubtError(
               (typeof data.error === "string" && data.error.trim()) ||
@@ -1451,17 +1531,16 @@ function ReaderPageInner() {
             );
             return;
           }
-          const transcribed = typeof data.text === "string" ? data.text.trim() : "";
-          if (!transcribed) {
-            setDoubtError("Could not hear speech clearly — try again or type your doubt.");
-            return;
-          }
-          setDoubtInput(transcribed);
-          await submitDoubt(transcribed);
+          setDoubtError("Could not hear speech clearly — try again or type your doubt.");
         } catch {
-          setDoubtError(
-            "Voice transcription runs when connected to the local Python server (python server.py)."
-          );
+          if (fallbackLive) {
+            setDoubtInput(fallbackLive);
+            await submitDoubt(fallbackLive);
+          } else {
+            setDoubtError(
+              "Voice transcription runs when connected to the local Python server (python server.py)."
+            );
+          }
         } finally {
           setMicBusy(false);
         }
@@ -1477,10 +1556,11 @@ function ReaderPageInner() {
         }
       }, 20_000);
     } catch {
+      stopSpeechRec();
       stream.getTracks().forEach((t) => t.stop());
       setDoubtError("Could not start voice recording — type your doubt instead.");
     }
-  }, [micBusy, doubtLoading, micRecording, cleanupMic, announce, submitDoubt]);
+  }, [micBusy, doubtLoading, micRecording, stopSpeechRec, cleanupMic, announce, submitDoubt]);
 
   // Keyboard map: ArrowLeft/ArrowRight + full web/index.html parity + 1/2/3 Pakka ya kachcha + A doubt + M mic + ? shortcuts
   useEffect(() => {
