@@ -24,7 +24,7 @@ import {
   writePrefs,
   writeProgress,
 } from "@/lib/audio";
-import { playLineTap, readSfxEnabled } from "@/lib/sound";
+import { playLineTap, playToggleTone, readSfxEnabled } from "@/lib/sound";
 
 const IDEA_ICONS: RoughIconName[] = ["ear", "wave", "book"];
 
@@ -47,6 +47,17 @@ const SLEEP_ANNOUNCE: Record<SleepMode, string> = {
 
 const DOUBT_CHIPS = ["Iska simple example do", "Ye kyun zaroori hai?"] as const;
 
+type PodcastTurn = { name: string; text: string };
+
+const PODCAST_LANGS = [
+  { code: "en-IN", label: "Hinglish" },
+  { code: "hi-IN", label: "Hindi" },
+  { code: "ta-IN", label: "Tamil" },
+  { code: "te-IN", label: "Telugu" },
+  { code: "bn-IN", label: "Bengali" },
+  { code: "mr-IN", label: "Marathi" },
+] as const;
+
 const SHORTCUT_ITEMS: { keys: string; label: string }[] = [
   { keys: "Space", label: "Play / Pause" },
   { keys: "← / →", label: "Prev / Next chapter" },
@@ -54,6 +65,7 @@ const SHORTCUT_ITEMS: { keys: string; label: string }[] = [
   { keys: "1 / 2 / 3", label: "Pakka ya kachcha" },
   { keys: "S", label: "Samjha nahi" },
   { keys: "A", label: "Ask a doubt" },
+  { keys: "G", label: "Audio guide" },
   { keys: "C", label: "Calm mode" },
   { keys: "Esc", label: "Close" },
 ];
@@ -117,14 +129,26 @@ function ReaderPageInner() {
   const [tapOpen, setTapOpen] = useState(initialTap);
   const [washedClauseIdx, setWashedClauseIdx] = useState<number | null>(initialTap ? 0 : null);
 
-  // Ask a Doubt & Keyboard Shortcuts drawer state
+  // Ask a Doubt, 2-Host Podcast, Toast & Keyboard Shortcuts drawer state
   const [doubtOpen, setDoubtOpen] = useState(false);
   const [doubtInput, setDoubtInput] = useState("");
   const [doubtLoading, setDoubtLoading] = useState(false);
   const [doubtReply, setDoubtReply] = useState<{ text: string; audioUrl?: string } | null>(null);
   const [doubtError, setDoubtError] = useState("");
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [toastMsg, setToastMsg] = useState("");
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const doubtAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  // 2-Host Chai-Pe-Charcha Podcast state
+  const [podcastOpen, setPodcastOpen] = useState(false);
+  const [podcastLang, setPodcastLang] = useState<string>("en-IN");
+  const [podcastLoading, setPodcastLoading] = useState(false);
+  const [podcastTurns, setPodcastTurns] = useState<PodcastTurn[]>([]);
+  const [podcastAudioUrl, setPodcastAudioUrl] = useState("");
+  const [podcastPlaying, setPodcastPlaying] = useState(false);
+  const [podcastError, setPodcastError] = useState("");
+  const podcastAudioRef = useRef<HTMLAudioElement | null>(null);
 
   // Preferences
   const [calm, setCalm] = useState(false);
@@ -160,6 +184,16 @@ function ReaderPageInner() {
     setTimeout(() => setStatusMsg(msg), 25);
   }, []);
 
+  const showToast = useCallback(
+    (msg: string) => {
+      setToastMsg(msg);
+      announce(msg);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = setTimeout(() => setToastMsg(""), 2600);
+    },
+    [announce]
+  );
+
   const stopAudio = useCallback(() => {
     runRef.current += 1;
     if (rafRef.current !== null) {
@@ -176,6 +210,18 @@ function ReaderPageInner() {
     if (doubtAudioRef.current) {
       doubtAudioRef.current.pause();
       doubtAudioRef.current = null;
+    }
+    if (podcastAudioRef.current) {
+      podcastAudioRef.current.pause();
+      podcastAudioRef.current = null;
+      setPodcastPlaying(false);
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore speechSynthesis cancel errors
+      }
     }
     setPlaying(false);
   }, []);
@@ -269,11 +315,12 @@ function ReaderPageInner() {
     writeProgress(paper.id, { i: clamped, t: restored, score });
   }, [paramIndex, paper, idx, stopAudio, score]);
 
-  // Persist prefs
+  // Persist prefs & apply live volume/playbackRate
   useEffect(() => {
     writePrefs({ calm, lettersOn, speed, audiobook });
     if (audioRef.current) {
       audioRef.current.playbackRate = speed;
+      audioRef.current.volume = calm ? 0.65 : 1.0;
     }
   }, [calm, lettersOn, speed, audiobook]);
 
@@ -382,6 +429,7 @@ function ReaderPageInner() {
         const a = new Audio(url);
         audioRef.current = a;
         a.playbackRate = speedRef.current;
+        a.volume = calmRef.current ? 0.65 : 1.0;
 
         const tick = () => {
           if (runRef.current !== myRun) return;
@@ -760,10 +808,28 @@ function ReaderPageInner() {
   const toggleAudiobook = useCallback(() => {
     setAudiobook((prev) => {
       const next = !prev;
-      announce(next ? "Audiobook continuous mode on." : "Audiobook continuous mode off.");
+      playToggleTone(next, !calmRef.current && readSfxEnabled());
+      showToast(
+        next
+          ? "Audiobook ON — auto-plays next chapter"
+          : "Audiobook OFF — stops after chapter"
+      );
       return next;
     });
-  }, [announce]);
+  }, [showToast]);
+
+  const toggleLetters = useCallback(() => {
+    setLettersOn((prev) => {
+      const next = !prev;
+      playToggleTone(next, !calmRef.current && readSfxEnabled());
+      showToast(
+        next
+          ? "Letter keys ON — N/P/S/A/G/C shortcuts active"
+          : "Letter keys OFF — screen-reader safe"
+      );
+      return next;
+    });
+  }, [showToast]);
 
   const handleSamjhaNahi = useCallback(async () => {
     if (!currentPiece) return;
@@ -807,10 +873,136 @@ function ReaderPageInner() {
   const toggleCalm = useCallback(() => {
     setCalm((prev) => {
       const next = !prev;
-      announce(next ? "Calm mode on." : "Calm mode off.");
+      playToggleTone(next, !next && readSfxEnabled());
+      showToast(
+        next
+          ? "Calm ON — softer volume, no sound effects"
+          : "Calm OFF — full expressive volume"
+      );
       return next;
     });
-  }, [announce]);
+  }, [showToast]);
+
+  const handleAudioGuide = useCallback(() => {
+    if (audioRef.current && !audioRef.current.paused) {
+      audioRef.current.pause();
+      setPlaying(false);
+    }
+    const title = paper?.title || "this paper";
+    const total = paper?.pieces.length || 8;
+    const section = currentPiece?.section || "Overview";
+    const msg = `You are on ${title}, Idea ${idx + 1} of ${total}, ${section}. Press Space to play, Left or Right arrow for chapters, S for Samjha nahi, A to ask a doubt, or 1, 2, 3 to guess Pakka ya kachcha.`;
+    showToast(msg);
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(msg);
+        utter.rate = 1.02;
+        utter.volume = calmRef.current ? 0.7 : 1.0;
+        window.speechSynthesis.speak(utter);
+      } catch {
+        // ignore speechSynthesis errors
+      }
+    }
+  }, [paper, currentPiece, idx, showToast]);
+
+  const startPodcastPlayback = useCallback((url: string) => {
+    if (podcastAudioRef.current) {
+      podcastAudioRef.current.pause();
+      podcastAudioRef.current = null;
+    }
+    const a = new Audio(url);
+    a.playbackRate = speedRef.current;
+    a.volume = calmRef.current ? 0.65 : 1.0;
+    a.onended = () => setPodcastPlaying(false);
+    a.onerror = () => setPodcastPlaying(false);
+    podcastAudioRef.current = a;
+    a.play()
+      .then(() => setPodcastPlaying(true))
+      .catch(() => setPodcastPlaying(false));
+  }, []);
+
+  const togglePodcastPlay = useCallback(() => {
+    if (!podcastAudioUrl) return;
+    if (!podcastAudioRef.current) {
+      startPodcastPlayback(podcastAudioUrl);
+      return;
+    }
+    if (podcastAudioRef.current.paused) {
+      podcastAudioRef.current
+        .play()
+        .then(() => setPodcastPlaying(true))
+        .catch(() => setPodcastPlaying(false));
+    } else {
+      podcastAudioRef.current.pause();
+      setPodcastPlaying(false);
+    }
+  }, [podcastAudioUrl, startPodcastPlayback]);
+
+  const replayPodcast = useCallback(() => {
+    if (!podcastAudioUrl) return;
+    startPodcastPlayback(podcastAudioUrl);
+  }, [podcastAudioUrl, startPodcastPlayback]);
+
+  const generatePodcast = useCallback(async () => {
+    if (!paper || !currentPiece || podcastLoading) return;
+    if (audioRef.current && !audioRef.current.paused) {
+      audioRef.current.pause();
+      setPlaying(false);
+    }
+    if (podcastAudioRef.current) {
+      podcastAudioRef.current.pause();
+      podcastAudioRef.current = null;
+      setPodcastPlaying(false);
+    }
+    setPodcastLoading(true);
+    setPodcastError("");
+    setPodcastTurns([]);
+    setPodcastAudioUrl("");
+
+    try {
+      const res = await fetch("/api/podcast", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: paper.title,
+          section: currentPiece.section,
+          text: currentPiece.text,
+          lang: podcastLang,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setPodcastError(
+          data.error || "Could not generate 2-host audio right now. Try again shortly."
+        );
+        return;
+      }
+      const turns: PodcastTurn[] = Array.isArray(data.turns)
+        ? data.turns.filter(
+            (t: unknown): t is PodcastTurn =>
+              Boolean(t) &&
+              typeof (t as PodcastTurn).name === "string" &&
+              typeof (t as PodcastTurn).text === "string"
+          )
+        : [];
+      setPodcastTurns(turns);
+
+      if (typeof data.audio === "string" && data.audio.trim()) {
+        const url = data.audio.startsWith("data:")
+          ? data.audio
+          : `data:audio/wav;base64,${data.audio}`;
+        setPodcastAudioUrl(url);
+        startPodcastPlayback(url);
+      }
+    } catch {
+      setPodcastError(
+        "2-Host Podcast runs when connected to the local Python server (python server.py)."
+      );
+    } finally {
+      setPodcastLoading(false);
+    }
+  }, [paper, currentPiece, podcastLoading, podcastLang, startPodcastPlayback]);
 
   const handleCertaintyGuess = useCallback(
     (guess: CertaintyLevel) => {
@@ -935,6 +1127,11 @@ function ReaderPageInner() {
           setShortcutsOpen(false);
           return;
         }
+        if (podcastOpen) {
+          e.preventDefault();
+          setPodcastOpen(false);
+          return;
+        }
         if (doubtOpen) {
           e.preventDefault();
           setDoubtOpen(false);
@@ -995,9 +1192,10 @@ function ReaderPageInner() {
       else if (k === "a") {
         e.preventDefault();
         setShortcutsOpen(false);
+        setPodcastOpen(false);
         setDoubtOpen((prev) => !prev);
       }
-      else if (k === "g") { e.preventDefault(); handleHearGraph(); }
+      else if (k === "g") { e.preventDefault(); handleAudioGuide(); }
       else if (k === "r") { e.preventDefault(); goTo(idx, true, { pushHistory: false }); }
       else if (k === "c") { e.preventDefault(); toggleCalm(); }
       else if (k === "f") {
@@ -1010,14 +1208,14 @@ function ReaderPageInner() {
         router.push(`/focus/?${qs.toString()}`);
       } else if (k === "h") {
         e.preventDefault();
-        announce("Space play or pause. [ back 10 seconds. ] forward 10 seconds. ArrowLeft or P back. ArrowRight or N next. J next hard part. S samjha nahi. A ask a doubt. ? keyboard shortcuts. G hear the graph. 1, 2, 3 guess pakka ya kachcha. C calm mode.");
+        announce("Space play or pause. [ back 10 seconds. ] forward 10 seconds. ArrowLeft or P back. ArrowRight or N next. J next hard part. S samjha nahi. A ask a doubt. G audio guide. ? keyboard shortcuts. 1, 2, 3 guess pakka ya kachcha. C calm mode.");
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
-    lettersOn, quizOpen, currentPiece, certaintyGuesses, idx, paperParam, legacyMode, isLive, router, tapOpen, doubtOpen, shortcutsOpen,
-    handleBack, handleForward, handlePlayPause, handleSeekBy, handleAnswer, handleCertaintyGuess, goTo, handleNextHard, handleHearGraph, toggleCalm, announce,
+    lettersOn, quizOpen, currentPiece, certaintyGuesses, idx, paperParam, legacyMode, isLive, router, tapOpen, doubtOpen, podcastOpen, shortcutsOpen,
+    handleBack, handleForward, handlePlayPause, handleSeekBy, handleAnswer, handleCertaintyGuess, goTo, handleNextHard, handleAudioGuide, toggleCalm, announce,
   ]);
 
   const displayedText = activeClip ? activeClip.text : currentPiece?.text || "";
@@ -1128,6 +1326,12 @@ function ReaderPageInner() {
 
   return (
     <div className="min-h-dvh bg-[#fdf9ef] text-[#09090b] flex flex-col justify-between">
+      <a
+        href="#audio-player"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-[10px] focus:bg-[#09090b] focus:text-[#fdf9ef] focus:text-[13px] focus:font-medium focus:border-[1.5px] focus:border-[#09090b]"
+      >
+        Skip to audio player
+      </a>
       <Header
         leftAction={
           <button
@@ -1158,6 +1362,14 @@ function ReaderPageInner() {
             </div>
             <button
               type="button"
+              onClick={handleAudioGuide}
+              className="pp-toggle-pill"
+              title="Spoken orientation guide (G)"
+            >
+              Guide
+            </button>
+            <button
+              type="button"
               aria-pressed={audiobook}
               onClick={toggleAudiobook}
               className="pp-toggle-pill"
@@ -1176,7 +1388,7 @@ function ReaderPageInner() {
             <button
               type="button"
               aria-pressed={lettersOn}
-              onClick={() => setLettersOn((v) => !v)}
+              onClick={toggleLetters}
               className="pp-toggle-pill"
             >
               Keys
@@ -1414,7 +1626,7 @@ function ReaderPageInner() {
               )}
 
               {/* ALWAYS-MOUNTED Waveform pill — never lost or reset when closing Line Tap */}
-              <div className="pp-wave-pill mt-6">
+              <div id="audio-player" tabIndex={-1} className="pp-wave-pill mt-6">
                 <div className="inline-flex items-center gap-1 shrink-0">
                   <button
                     type="button"
@@ -1651,16 +1863,138 @@ function ReaderPageInner() {
                   aria-expanded={doubtOpen}
                   onClick={() => {
                     setShortcutsOpen(false);
+                    setPodcastOpen(false);
                     setDoubtOpen((v) => !v);
                   }}
                   className="px-5 py-2.5 rounded-[10px] bg-transparent text-[#09090b] pp-serif text-[16px] border-[1.5px] border-[#09090b] cursor-pointer"
                 >
                   Ask a doubt
                 </button>
+                <button
+                  type="button"
+                  aria-expanded={podcastOpen}
+                  onClick={() => {
+                    setShortcutsOpen(false);
+                    setDoubtOpen(false);
+                    setPodcastOpen((v) => !v);
+                  }}
+                  className="px-5 py-2.5 rounded-[10px] bg-transparent text-[#09090b] pp-serif text-[16px] border-[1.5px] border-[#09090b] cursor-pointer"
+                >
+                  2-Host Podcast
+                </button>
                 <span className="hidden sm:inline text-[12px] text-[#55555c]/80 ml-1">
                   ya kisi bhi line pe tap karo
                 </span>
               </div>
+
+              {/* NotebookLM-style 2-Host Chai-Pe-Charcha Podcast slide-up drawer */}
+              {podcastOpen && (
+                <div
+                  role="region"
+                  aria-label="2-Host Chai-Pe-Charcha Podcast"
+                  className="mt-5 p-4 rounded-[16px] border-[1.5px] border-[#09090b] bg-[#fdf9ef] max-w-[56ch]"
+                  style={{ boxShadow: "0 6px 0 #09090b" }}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="pp-meta m-0">CHAI-PE-CHARCHA · 2-HOST PODCAST</p>
+                      <p className="mt-1 mb-0 text-[13px] text-[#55555c]">
+                        Aparna &amp; Shubh discuss this idea — powered by Sarvam
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPodcastOpen(false)}
+                      aria-label="Close 2-host podcast"
+                      className="bg-transparent border-0 p-1 text-[#55555c] hover:text-[#09090b] cursor-pointer text-[16px] leading-none"
+                    >
+                      ×
+                    </button>
+                  </div>
+
+                  <div
+                    role="group"
+                    aria-label="Podcast language"
+                    className="mt-3 flex flex-wrap gap-1.5"
+                  >
+                    {PODCAST_LANGS.map((lang) => {
+                      const active = podcastLang === lang.code;
+                      return (
+                        <button
+                          key={lang.code}
+                          type="button"
+                          aria-pressed={active}
+                          disabled={podcastLoading}
+                          onClick={() => setPodcastLang(lang.code)}
+                          className={`px-3 py-1 rounded-full border-[1.5px] border-[#09090b] text-[12px] font-medium cursor-pointer transition-colors disabled:opacity-50 ${
+                            active
+                              ? "bg-[#09090b] text-[#fdf9ef]"
+                              : "bg-white text-[#09090b] hover:bg-[#ffe083]"
+                          }`}
+                        >
+                          {lang.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="mt-3.5 flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      disabled={podcastLoading}
+                      onClick={generatePodcast}
+                      className="px-4 py-2 rounded-[10px] bg-[#09090b] text-[#fdf9ef] border-[1.5px] border-[#09090b] pp-serif text-[14px] cursor-pointer disabled:opacity-55"
+                    >
+                      {podcastLoading ? "Writing banter & recording Aparna + Shubh…" : "Generate 2-host audio"}
+                    </button>
+
+                    {podcastAudioUrl && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={togglePodcastPlay}
+                          className="px-3.5 py-2 rounded-[10px] border-[1.5px] border-[#09090b] bg-white hover:bg-[#d5ee84] text-[12px] font-semibold text-[#09090b] cursor-pointer"
+                        >
+                          {podcastPlaying ? "Pause" : "Play"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={replayPodcast}
+                          className="px-3 py-2 rounded-[10px] border-[1.5px] border-[#09090b] bg-transparent hover:bg-[#09090b]/8 text-[12px] font-medium text-[#09090b] cursor-pointer"
+                        >
+                          Replay
+                        </button>
+                      </>
+                    )}
+                  </div>
+
+                  {podcastError && (
+                    <p role="status" className="mt-3 mb-0 text-[13px] text-[#55555c]">
+                      {podcastError}
+                    </p>
+                  )}
+
+                  {podcastTurns.length > 0 && (
+                    <div className="mt-4 pt-3.5 border-t border-[#09090b]/15 flex flex-col gap-2.5">
+                      {podcastTurns.map((turn, tIdx) => {
+                        const isAparna = turn.name.toLowerCase().includes("aparna");
+                        return (
+                          <div
+                            key={tIdx}
+                            className="p-3 rounded-[12px] border-[1.5px] border-[#09090b]"
+                            style={{ backgroundColor: isAparna ? "#d5ee84" : "#a9d6ff" }}
+                          >
+                            <p className="pp-meta m-0 text-[#09090b]/80">{turn.name}</p>
+                            <p className="mt-1 mb-0 text-[13px] leading-[1.55] text-[#09090b]">
+                              {turn.text}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Ask a Doubt slide-up cream-and-ink card */}
               {doubtOpen && (
@@ -1813,6 +2147,18 @@ function ReaderPageInner() {
               ))}
             </ul>
           </div>
+        </div>
+      )}
+
+      {/* Live ink-and-cream toggle & guide toast */}
+      {toastMsg && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-40 max-w-[360px] px-4 py-2 rounded-full bg-[#09090b] text-[#fdf9ef] border-[1.5px] border-[#09090b] text-[12px] font-medium"
+          style={{ boxShadow: "0 6px 16px rgba(9, 9, 11, 0.18)" }}
+        >
+          {toastMsg}
         </div>
       )}
 

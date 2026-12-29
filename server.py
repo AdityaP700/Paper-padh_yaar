@@ -16,6 +16,8 @@ import threading
 import time
 import urllib.request
 import uuid
+import wave
+from concurrent.futures import ThreadPoolExecutor
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -272,6 +274,112 @@ def _get_trending_papers(refresh: bool = False) -> dict:
     except OSError:
         pass
     return payload
+
+
+PODCAST_LANGS = {
+    "en-IN": ("Hinglish (simple Indian English with light Hindi in Devanagari)", "en-IN"),
+    "hi-IN": ("conversational Hindi (Devanagari script, keep technical ML terms in English)", "hi-IN"),
+    "ta-IN": ("conversational Tamil (Tamil script, keep technical ML terms in English)", "ta-IN"),
+    "te-IN": ("conversational Telugu (Telugu script, keep technical ML terms in English)", "te-IN"),
+    "bn-IN": ("conversational Bengali (Bengali script, keep technical ML terms in English)", "bn-IN"),
+    "mr-IN": ("conversational Marathi (Devanagari script, keep technical ML terms in English)", "mr-IN"),
+}
+
+
+def _stitch_wavs(wav_list: list[bytes], pause_ms: int = 220) -> bytes:
+    """Concatenate mono/stereo PCM WAV byte blobs with a short natural pause between turns."""
+    out = io.BytesIO()
+    params = None
+    frames = []
+    for raw in wav_list:
+        with wave.open(io.BytesIO(raw), "rb") as w:
+            if params is None:
+                params = w.getparams()
+            frames.append(w.readframes(w.getnframes()))
+    if params is None:
+        raise ValueError("empty audio")
+    silence_frames = int(params.framerate * (pause_ms / 1000.0)) * params.nchannels * params.sampwidth
+    silence = b"\x00" * silence_frames
+    with wave.open(out, "wb") as w:
+        w.setparams(params)
+        for idx, chunk in enumerate(frames):
+            if idx > 0:
+                w.writeframes(silence)
+            w.writeframes(chunk)
+    return out.getvalue()
+
+
+def _generate_podcast(title: str, section: str, text: str, lang: str = "en-IN") -> dict:
+    """NotebookLM-style 2-host (Aparna + Shubh) discussion powered by Sarvam 105B + Sarvam TTS."""
+    lang_desc, lang_code = PODCAST_LANGS.get(lang, PODCAST_LANGS["en-IN"])
+    model = env("SARVAM_TTS_MODEL", "bulbul:v4-flash")
+    cache_key = hashlib.sha256(
+        json.dumps({"v": 1, "title": title, "section": section, "text": text, "lang": lang_code, "model": model}, sort_keys=True).encode()
+    ).hexdigest()[:20]
+    cache_path = DATA / "_cache" / "podcast" / f"{cache_key}.json"
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    if cache_path.is_file():
+        try:
+            return json.loads(cache_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+
+    sys_prompt = (
+        "Write a lively 4-turn NotebookLM-style mini-podcast between two Indian friends discussing one research paper idea.\n"
+        "Hosts: Aparna (curious student who asks the sharp doubt) and Shubh (warm senior who explains with a concrete everyday analogy).\n"
+        f"Language: {lang_desc}.\n"
+        "Rules:\n"
+        "- Exactly 4 turns alternating: Aparna, Shubh, Aparna, Shubh.\n"
+        "- Each turn MUST be 1-2 short spoken sentences, strictly under 210 characters, NO markdown, NO symbols (= * / % [ ]), NO citations.\n"
+        "- Stay strictly faithful to the given paper excerpt.\n"
+        'Reply ONLY with valid JSON: {"turns":[{"name":"Aparna","text":"..."},{"name":"Shubh","text":"..."},{"name":"Aparna","text":"..."},{"name":"Shubh","text":"..."}]}'
+    )
+    user_prompt = f"Paper: {title}\nSection: {section}\nIdea: {text[:700]}"
+    raw_reply = sarvam.chat(sys_prompt, user_prompt, max_tokens=520, temperature=0.4)
+    m = re.search(r"\{.*\}", raw_reply, re.S)
+    parsed = json.loads(m.group(0) if m else raw_reply)
+    turns = parsed.get("turns") if isinstance(parsed, dict) else None
+    if not isinstance(turns, list) or len(turns) < 2:
+        raise ValueError("bad podcast turns")
+
+    clean_turns = []
+    for i, t in enumerate(turns[:4]):
+        name = "Aparna" if i % 2 == 0 else "Shubh"
+        line = re.sub(r"[*_`#\[\]<>]", "", str(t.get("text") or "")).strip()[:240]
+        if line:
+            clean_turns.append({"name": name, "text": line})
+    if not clean_turns:
+        raise ValueError("empty turns")
+
+    def _speak_turn(turn):
+        speaker = "aparna_en_companion" if turn["name"] == "Aparna" else "shubh_enhi_companion"
+        wav_bytes, _ = sarvam.tts(
+            turn["text"],
+            speaker=speaker,
+            language=lang_code,
+            model=model,
+            pace=1.0,
+            pitch=0.0,
+            loudness=1.0,
+            temperature=None,
+            preprocess=True,
+        )
+        return wav_bytes
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        wav_blobs = list(pool.map(_speak_turn, clean_turns))
+
+    combined = _stitch_wavs(wav_blobs, pause_ms=220)
+    result = {
+        "lang": lang_code,
+        "turns": clean_turns,
+        "audio": "data:audio/wav;base64," + base64.b64encode(combined).decode("ascii"),
+    }
+    try:
+        cache_path.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+    return result
 
 
 def _set_job(job_id: str, **updates):
@@ -704,6 +812,24 @@ class Handler(SimpleHTTPRequestHandler):
             return self._handle_ingest()
         if route == "/api/guess":
             return self._handle_guess()
+        if route == "/api/podcast":
+            body = self._read_json_body(MAX_BODY)
+            if body is None:
+                return
+            try:
+                title = field(body, "title", 180)
+                section = field(body, "section", 120, False) or "Main idea"
+                text = field(body, "text", 900)
+                lang = field(body, "lang", 16, False) or "en-IN"
+            except (ValueError, KeyError, TypeError):
+                return self.reply(400, {"error": "Invalid podcast request."})
+            if not allowed(self._client_id()):
+                return self.reply(429, {"error": "Limit reached for now. The paper still plays."})
+            try:
+                return self.reply(200, _generate_podcast(title, section, text, lang))
+            except (Exception, SystemExit) as e:
+                print(f"/api/podcast failed: {type(e).__name__}", flush=True)
+                return self.reply(502, {"error": "Could not generate 2-host podcast right now."})
         if route not in ("/api/ask", "/api/grade", "/api/hear"):
             return self.reply(404, {"error": "Not found."})
 

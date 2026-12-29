@@ -173,3 +173,27 @@ export function playLineTap(enabled = true): void {
   osc.start(t);
   osc.stop(t + 0.24);
 }
+
+/**
+ * Crisp tactile toggle chime (rising for ON, soft falling for OFF).
+ */
+export function playToggleTone(on: boolean, enabled = true): void {
+  if (!enabled) return;
+  const ctx = getCtx();
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  const notes = on ? [523.25, 659.25] : [587.33, 440.0];
+  notes.forEach((freq, i) => {
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    const start = t + i * 0.04;
+    osc.frequency.setValueAtTime(freq, start);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, start);
+    g.gain.linearRampToValueAtTime(0.032, start + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, start + 0.14);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + 0.15);
+  });
+}
