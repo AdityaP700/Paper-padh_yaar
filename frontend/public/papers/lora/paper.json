@@ -1,0 +1,145 @@
+{
+ "id": "lora",
+ "title": "LoRA: Low-Rank Adaptation of Large Language Models",
+ "lang": "en-IN",
+ "pieces": [
+  {
+   "id": "cl01",
+   "section": "ABSTRACT",
+   "mood": "wow",
+   "level": 2,
+   "text": "ये पक्का है, they measured this. LoRA reduces trainable parameters by ten thousand times and memory use by three times against full fine tuning of the large G P T model. Here is my example: picture a huge backpack replaced by a small sling bag. From the Abstract this result highlights huge efficiency gains.",
+   "audio": "audio/cl01.mp3",
+   "again": {
+    "text": "In simple words, LoRA reduces the number of trainable parameters by 10,000 times and the GPU memory requirement by 3 times compared to full fine-tuning G P T-3 175B.",
+    "audio": "audio/cl01_again.mp3"
+   },
+   "certainty": {
+    "level": "pakka",
+    "quote": "Compared to GPT-3 175B fine-tuned with Adam, LoRA can reduce the number of trainable parameters by 10,000 times and the GPU memory requirement by 3 times.",
+    "section": "ABSTRACT",
+    "prism_probabilities": {
+     "pakka": 0.9072,
+     "lagta_hai": 0.0399,
+     "proof_kahan": 0.0529
+    },
+    "needs_review": false
+   }
+  },
+  {
+   "id": "cl02",
+   "section": "1 INTRODUCTION",
+   "mood": "curious",
+   "level": 3,
+   "text": "उन्हें लगता है, they suspect… the weight updates during adaptation fit into a simple low rank pattern. Here is my example: tweaking only a few core knobs instead of every dial on a giant board. In Section 1, the authors use this guess to motivate their approach.",
+   "audio": "audio/cl02.mp3",
+   "again": {
+    "text": "In simple words, The authors hypothesize that weight updates during model adaptation have a low intrinsic rank, which motivates the low-rank decomposition approach.",
+    "audio": "audio/cl02_again.mp3"
+   },
+   "certainty": {
+    "level": "lagta_hai",
+    "quote": "We hypothesize that the change in weights during model adaptation also has a low “intrinsic rank”, leading to our proposed Low-Rank Adaptation (LoRA) approach.",
+    "section": "1 INTRODUCTION",
+    "prism_probabilities": {
+     "pakka": 0.1322,
+     "lagta_hai": 0.8317,
+     "proof_kahan": 0.036
+    },
+    "needs_review": false
+   }
+  },
+  {
+   "id": "cl03",
+   "section": "3 AREN'T EXISTING SOLUTIONS GOOD ENOUGH?",
+   "mood": "wow",
+   "level": 2,
+   "text": "ये पक्का है, they measured this. Adding adapter layers makes the model slower to respond even when the extra parts are tiny. Here is my example: imagine a single G P T two medium model running on one G P U where a small extra layer still adds delay. In Section 3, this latency issue is discussed.",
+   "audio": "audio/cl03.mp3",
+   "again": {
+    "text": "In simple words, Adapter layers cause a noticeable increase in inference latency on single-GPU G P T-2 medium even with very small bottleneck dimensions.",
+    "audio": "audio/cl03_again.mp3"
+   },
+   "certainty": {
+    "level": "pakka",
+    "quote": "In a generic scenario without model parallelism, such as running inference on GPT-2 (Radford et al., b) medium on a single GPU, we see a noticeable increase in latency when using adapters, even with a very small bottleneck dimension (Table 1).",
+    "section": "3 AREN'T EXISTING SOLUTIONS GOOD ENOUGH?",
+    "prism_probabilities": {
+     "pakka": 0.9462,
+     "lagta_hai": 0.0249,
+     "proof_kahan": 0.029
+    },
+    "needs_review": false
+   }
+  },
+  {
+   "id": "cl04",
+   "section": "4.1 LOW-RANK-PARAMETRIZED UPDATE MATRICES",
+   "mood": "doubt",
+   "level": 3,
+   "text": "रुको, proof कहाँ है? … LoRA bakes its small updates into the frozen weights before deployment so inference speed stays unchanged. Here is my example: imagine stirring a tiny new spice into frozen butter before baking so the loaf tastes different yet bakes just as fast. In Section 4 the authors say this guarantees no extra latency during inference compared to a fine tuned model.",
+   "audio": "audio/cl04.mp3",
+   "again": {
+    "text": "In simple words, LoRA introduces no additional inference latency because the trainable matrices can be merged with frozen weights before deployment.",
+    "audio": "audio/cl04_again.mp3"
+   },
+   "certainty": {
+    "level": "proof_kahan",
+    "quote": "guarantees that we do not introduce any additional latency during inference compared to a fine-tuned model by construction.",
+    "section": "4.1 LOW-RANK-PARAMETRIZED UPDATE MATRICES",
+    "prism_probabilities": {
+     "pakka": 0.0708,
+     "lagta_hai": 0.0525,
+     "proof_kahan": 0.8767
+    },
+    "needs_review": false
+   }
+  },
+  {
+   "id": "cl05",
+   "section": "4.2 APPLYING LoRA TO TRANSFORMER",
+   "mood": "wow",
+   "level": 2,
+   "text": "ये पक्का है, they measured this. In Section 4 LoRA on G P T three 175B is 25 percent faster than full fine tuning since gradients are skipped for most weights. Here is my example: imagine turning only a few dials while the rest stay still. The paper notes a 25 percent speedup because gradients are not calculated for the vast majority of parameters.",
+   "audio": "audio/cl05.mp3",
+   "again": {
+    "text": "In simple words, Training with LoRA on G P T-3 175B is 25 percent faster than full fine-tuning because gradients are not computed for most parameters.",
+    "audio": "audio/cl05_again.mp3"
+   },
+   "certainty": {
+    "level": "pakka",
+    "quote": "We also observe a 25% speedup during training on GPT-3 175B compared to full fine-tuning⁵ as we do not need to calculate the gradient for the vast majority of the parameters.",
+    "section": "4.2 APPLYING LoRA TO TRANSFORMER",
+    "prism_probabilities": {
+     "pakka": 0.9337,
+     "lagta_hai": 0.0241,
+     "proof_kahan": 0.0422
+    },
+    "needs_review": false
+   }
+  },
+  {
+   "id": "cl06",
+   "section": "5.5 SCALING UP TO GPT-3 175B",
+   "mood": "curious",
+   "level": 3,
+   "text": "उन्हें लगता है, they suspect… The authors think that adding too many special tokens in prefix tuning pushes the input away from what the model saw during pretraining. Here is my example: imagine feeding the model a sentence packed with extra marker words it rarely encountered. In Section 5.5, they note this shift may hurt performance.",
+   "audio": "audio/cl06.mp3",
+   "again": {
+    "text": "In simple words, The authors suspect that using too many special tokens in prefix tuning shifts the input distribution away from the pre-training data.",
+    "audio": "audio/cl06_again.mp3"
+   },
+   "certainty": {
+    "level": "lagta_hai",
+    "quote": "While a thorough investigation into this phenomenon is out-of-scope for this work, we suspect that having more special tokens causes the input distribution to shift further away from the pre-training data distribution.",
+    "section": "5.5 SCALING UP TO GPT-3 175B",
+    "prism_probabilities": {
+     "pakka": 0.0238,
+     "lagta_hai": 0.9574,
+     "proof_kahan": 0.0188
+    },
+    "needs_review": false
+   }
+  }
+ ]
+}

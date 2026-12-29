@@ -7,6 +7,7 @@ import { Header } from "@/components/Header";
 import { RoughIcon, RoughIconName } from "@/components/RoughIcons";
 import { Waveform } from "@/components/Waveform";
 import {
+  CertaintyData,
   ClipRef,
   decodePeaksFromUrl,
   formatTime,
@@ -27,10 +28,64 @@ import { playLineTap, readSfxEnabled } from "@/lib/sound";
 
 const IDEA_ICONS: RoughIconName[] = ["ear", "wave", "book"];
 
+type CertaintyLevel = CertaintyData["level"];
+
+type SleepMode = "off" | "5m" | "10m" | "chapter";
+const SLEEP_MODES: readonly SleepMode[] = ["off", "5m", "10m", "chapter"];
+const SLEEP_LABELS: Record<SleepMode, string> = {
+  off: "Sleep",
+  "5m": "Sleep 5m",
+  "10m": "Sleep 10m",
+  chapter: "Sleep ch.",
+};
+const SLEEP_ANNOUNCE: Record<SleepMode, string> = {
+  off: "Sleep timer off.",
+  "5m": "Sleep timer set for 5 minutes.",
+  "10m": "Sleep timer set for 10 minutes.",
+  chapter: "Sleep timer set for end of chapter.",
+};
+
+const DOUBT_CHIPS = ["Iska simple example do", "Ye kyun zaroori hai?"] as const;
+
+const SHORTCUT_ITEMS: { keys: string; label: string }[] = [
+  { keys: "Space", label: "Play / Pause" },
+  { keys: "← / →", label: "Prev / Next chapter" },
+  { keys: "[ / ]", label: "-10s / +10s" },
+  { keys: "1 / 2 / 3", label: "Pakka ya kachcha" },
+  { keys: "S", label: "Samjha nahi" },
+  { keys: "A", label: "Ask a doubt" },
+  { keys: "C", label: "Calm mode" },
+  { keys: "Esc", label: "Close" },
+];
+
+const CERTAINTY_OPTIONS: {
+  value: CertaintyLevel;
+  keyNum: string;
+  shortLabel: string;
+  revealLabel: string;
+}[] = [
+  { value: "pakka", keyNum: "1", shortLabel: "Pakka", revealLabel: "Pakka — measured" },
+  { value: "lagta_hai", keyNum: "2", shortLabel: "Lagta hai", revealLabel: "Lagta hai — authors suspect" },
+  { value: "proof_kahan", keyNum: "3", shortLabel: "Proof kahan", revealLabel: "Proof kahan — not supported here" },
+];
+
+function getPaperMetaLabel(paperKey: string, isLive: boolean, paperId?: string): string {
+  if (isLive) return "LIVE PAPER · AUDIO";
+  if (paperKey === "story" || paperKey === "full" || paperKey === "attention" || paperKey === "attention-story") {
+    return "arXiv · 1706.03762 · cs.CL";
+  }
+  if (paperKey === "lora") return "arXiv · 2106.09685 · cs.CL";
+  if (paperKey === "cot") return "arXiv · 2201.11903 · cs.CL";
+  return (paperId || paperKey).toUpperCase();
+}
+
 function ReaderPageInner() {
   const router = useRouter();
   const params = useSearchParams();
-  const mode = params.get("p") === "full" ? "full" : "story";
+  const paperParam = params.get("paper");
+  const legacyMode = params.get("p") === "full" ? "full" : "story";
+  const paperKey = paperParam || legacyMode;
+  const isLive = params.get("live") === "1";
   const paramIndex = params.get("i");
   const initialTap = params.get("tap") === "1";
 
@@ -42,6 +97,7 @@ function ReaderPageInner() {
   const [rematchQueue, setRematchQueue] = useState<Piece[]>([]);
   const [inRematch, setInRematch] = useState(false);
   const [finished, setFinished] = useState(false);
+  const [certaintyGuesses, setCertaintyGuesses] = useState<Record<string, CertaintyLevel>>({});
 
   // Playback state
   const [activeClip, setActiveClip] = useState<ClipRef | null>(null);
@@ -61,23 +117,42 @@ function ReaderPageInner() {
   const [tapOpen, setTapOpen] = useState(initialTap);
   const [washedClauseIdx, setWashedClauseIdx] = useState<number | null>(initialTap ? 0 : null);
 
+  // Ask a Doubt & Keyboard Shortcuts drawer state
+  const [doubtOpen, setDoubtOpen] = useState(false);
+  const [doubtInput, setDoubtInput] = useState("");
+  const [doubtLoading, setDoubtLoading] = useState(false);
+  const [doubtReply, setDoubtReply] = useState<{ text: string; audioUrl?: string } | null>(null);
+  const [doubtError, setDoubtError] = useState("");
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const doubtAudioRef = useRef<HTMLAudioElement | null>(null);
+
   // Preferences
   const [calm, setCalm] = useState(false);
   const [lettersOn, setLettersOn] = useState(true);
   const [speed, setSpeed] = useState<number>(1);
+  const [audiobook, setAudiobook] = useState(true);
+  const [sleepMode, setSleepMode] = useState<SleepMode>("off");
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const runRef = useRef(0);
   const rafRef = useRef<number | null>(null);
   const speedRef = useRef(speed);
   const calmRef = useRef(calm);
+  const audiobookRef = useRef(audiobook);
+  const sleepModeRef = useRef<SleepMode>(sleepMode);
+  const sleepTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scoreRef = useRef(score);
   const currentTimeRef = useRef(currentTime);
+  const lastSavedSecRef = useRef(-1);
   const playheadsRef = useRef<Record<string, number>>({});
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const activeIdeaBtnRef = useRef<HTMLButtonElement | null>(null);
 
   speedRef.current = speed;
   calmRef.current = calm;
+  audiobookRef.current = audiobook;
+  sleepModeRef.current = sleepMode;
+  scoreRef.current = score;
   currentTimeRef.current = currentTime;
 
   const announce = useCallback((msg: string) => {
@@ -98,18 +173,24 @@ function ReaderPageInner() {
       audioRef.current.ontimeupdate = null;
       audioRef.current = null;
     }
+    if (doubtAudioRef.current) {
+      doubtAudioRef.current.pause();
+      doubtAudioRef.current = null;
+    }
     setPlaying(false);
   }, []);
 
-  // Load paper & preferences once per mode
+  // Load paper & preferences once per paperKey/isLive
   useEffect(() => {
     const prefs = readPrefs();
     setCalm(prefs.calm);
     setLettersOn(prefs.lettersOn);
     setSpeed(prefs.speed);
+    setAudiobook(prefs.audiobook !== false);
+    setCertaintyGuesses({});
 
     let alive = true;
-    loadPaperBundle(mode)
+    loadPaperBundle(paperKey, isLive)
       .then((b) => {
         if (!alive) return;
         setPaper(b.paper);
@@ -126,8 +207,17 @@ function ReaderPageInner() {
         const validIdx = b.paper.pieces[clamped]?.text?.trim()
           ? clamped
           : Math.max(0, b.paper.pieces.findIndex((p) => p.text?.trim()));
+        const restoredSec = validIdx === prog.i && prog.t && prog.t > 0 ? prog.t : 0;
+        const initialPiece = b.paper.pieces[validIdx];
+        if (initialPiece && restoredSec > 0) {
+          playheadsRef.current[initialPiece.id] = restoredSec;
+          setCurrentTime(restoredSec);
+        } else {
+          setCurrentTime(0);
+        }
+        lastSavedSecRef.current = Math.floor(restoredSec);
         setIdx(validIdx);
-        writeProgress(b.paper.id, { i: validIdx, score: prog.score });
+        writeProgress(b.paper.id, { i: validIdx, t: restoredSec, score: prog.score });
       })
       .catch((e) => {
         if (alive) announce(`Could not load paper: ${String(e)}`);
@@ -136,9 +226,13 @@ function ReaderPageInner() {
     return () => {
       alive = false;
       stopAudio();
+      if (sleepTimerRef.current) {
+        clearTimeout(sleepTimerRef.current);
+        sleepTimerRef.current = null;
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode]);
+  }, [paperKey, isLive]);
 
   // Sync browser Back / Forward (?i=N) smoothly with saved playhead & cleared tap state
   useEffect(() => {
@@ -169,17 +263,59 @@ function ReaderPageInner() {
     setActiveClip(null);
     setFinished(false);
     setIdx(clamped);
-    setCurrentTime(playheadsRef.current[candidate.id] || 0);
-    writeProgress(paper.id, { i: clamped, score });
+    const restored = playheadsRef.current[candidate.id] || 0;
+    setCurrentTime(restored);
+    lastSavedSecRef.current = Math.floor(restored);
+    writeProgress(paper.id, { i: clamped, t: restored, score });
   }, [paramIndex, paper, idx, stopAudio, score]);
 
   // Persist prefs
   useEffect(() => {
-    writePrefs({ calm, lettersOn, speed });
+    writePrefs({ calm, lettersOn, speed, audiobook });
     if (audioRef.current) {
       audioRef.current.playbackRate = speed;
     }
-  }, [calm, lettersOn, speed]);
+  }, [calm, lettersOn, speed, audiobook]);
+
+  // Persist exact playhead (t seconds) smoothly while playing (every ~2s)
+  useEffect(() => {
+    if (!paper || activeClip) return;
+    const whole = Math.floor(currentTime);
+    if (Math.abs(whole - lastSavedSecRef.current) >= 2) {
+      lastSavedSecRef.current = whole;
+      writeProgress(paper.id, { i: idx, t: whole, score: scoreRef.current });
+    }
+  }, [paper, idx, currentTime, activeClip]);
+
+  // Sleep timer countdown for 5m / 10m modes
+  useEffect(() => {
+    if (sleepTimerRef.current) {
+      clearTimeout(sleepTimerRef.current);
+      sleepTimerRef.current = null;
+    }
+    if (sleepMode !== "5m" && sleepMode !== "10m") return;
+    const ms = sleepMode === "5m" ? 5 * 60_000 : 10 * 60_000;
+    sleepTimerRef.current = setTimeout(() => {
+      sleepTimerRef.current = null;
+      runRef.current += 1;
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      if (audioRef.current) {
+        audioRef.current.pause();
+      }
+      setPlaying(false);
+      setSleepMode("off");
+      announce("Sleep timer finished. Playback paused.");
+    }, ms);
+    return () => {
+      if (sleepTimerRef.current) {
+        clearTimeout(sleepTimerRef.current);
+        sleepTimerRef.current = null;
+      }
+    };
+  }, [sleepMode, announce]);
 
   // Scroll active idea into view inside left card on every idea change
   useEffect(() => {
@@ -394,29 +530,54 @@ function ReaderPageInner() {
       const savedTime = options?.restorePlayhead ? playheadsRef.current[candidate.id] || 0 : 0;
       setIdx(targetIdx);
       setCurrentTime(savedTime);
-      writeProgress(paper.id, { i: targetIdx, score });
+      lastSavedSecRef.current = Math.floor(savedTime);
+      writeProgress(paper.id, { i: targetIdx, t: savedTime, score });
 
       if (options?.pushHistory !== false) {
-        const nextUrl = mode === "full" ? `/read/?p=full&i=${targetIdx}` : `/read/?i=${targetIdx}`;
-        router.push(nextUrl, { scroll: false });
+        const qs = new URLSearchParams();
+        if (paperParam) {
+          qs.set("paper", paperParam);
+        } else if (legacyMode === "full") {
+          qs.set("p", "full");
+        }
+        if (isLive) qs.set("live", "1");
+        qs.set("i", String(targetIdx));
+        router.push(`/read/?${qs.toString()}`, { scroll: false });
       }
 
       if (!autoPlay) return;
 
       const finishedClip = await playClip(candidate, savedTime);
       if (!finishedClip) return;
-      if (candidate.quiz && score[candidate.id] === undefined) {
+      const myRun = runRef.current;
+
+      if (sleepModeRef.current === "chapter") {
+        setSleepMode("off");
+        announce("Sleep timer paused at end of chapter.");
+        return;
+      }
+      if (candidate.quiz && scoreRef.current[candidate.id] === undefined) {
         await startQuiz(candidate);
         return;
       }
       if (candidate.notes) {
-        const myRun = runRef.current;
         const ok = await playGraphNotes(candidate.notes, announce, () => runRef.current !== myRun);
-        if (!ok) return;
+        if (!ok || runRef.current !== myRun) return;
       }
+      if (!audiobookRef.current) return;
+
+      if (targetIdx + 1 >= paper.pieces.length) {
+        finishOrRematch(scoreRef.current);
+        return;
+      }
+      setInlineNote("Next chapter…");
+      announce("Next chapter…");
+      await new Promise((r) => setTimeout(r, 1200));
+      if (runRef.current !== myRun) return;
+      setInlineNote("");
       goTo(targetIdx + 1, true);
     },
-    [paper, idx, stopAudio, router, finishOrRematch, score, announce, mode, playClip, startQuiz]
+    [paper, idx, stopAudio, router, finishOrRematch, score, announce, paperParam, legacyMode, isLive, playClip, startQuiz]
   );
 
   const handleBack = useCallback(() => {
@@ -480,7 +641,44 @@ function ReaderPageInner() {
   const handlePlayPause = useCallback(() => {
     if (!currentPiece || audioFailed) return;
     if (!audioRef.current) {
-      playClip(activeClip || currentPiece, currentTimeRef.current);
+      const clipToPlay = activeClip || currentPiece;
+      const isMainChapter = !activeClip;
+      const startSec =
+        isMainChapter && duration > 0 && currentTimeRef.current >= duration - 0.4
+          ? 0
+          : currentTimeRef.current;
+      playClip(clipToPlay, startSec).then(async (finishedClip) => {
+        if (!finishedClip || !isMainChapter || !paper) return;
+        const myRun = runRef.current;
+        if (sleepModeRef.current === "chapter") {
+          setSleepMode("off");
+          announce("Sleep timer paused at end of chapter.");
+          return;
+        }
+        if (currentPiece.quiz && scoreRef.current[currentPiece.id] === undefined) {
+          await startQuiz(currentPiece);
+          return;
+        }
+        if (currentPiece.notes) {
+          const ok = await playGraphNotes(
+            currentPiece.notes,
+            announce,
+            () => runRef.current !== myRun
+          );
+          if (!ok || runRef.current !== myRun) return;
+        }
+        if (!audiobookRef.current) return;
+        if (idx + 1 >= paper.pieces.length) {
+          finishOrRematch(scoreRef.current);
+          return;
+        }
+        setInlineNote("Next chapter…");
+        announce("Next chapter…");
+        await new Promise((r) => setTimeout(r, 1200));
+        if (runRef.current !== myRun) return;
+        setInlineNote("");
+        goTo(idx + 1, true);
+      });
       return;
     }
     if (audioRef.current.paused) {
@@ -504,32 +702,68 @@ function ReaderPageInner() {
     } else {
       audioRef.current.pause();
       setPlaying(false);
+      if (paper && !activeClip) {
+        const sec = Math.floor(audioRef.current.currentTime);
+        lastSavedSecRef.current = sec;
+        writeProgress(paper.id, { i: idx, t: sec, score: scoreRef.current });
+      }
     }
-  }, [currentPiece, audioFailed, activeClip, playClip]);
+  }, [currentPiece, audioFailed, activeClip, duration, paper, idx, playClip, announce, startQuiz, finishOrRematch, goTo]);
 
   const handleSeek = useCallback(
     (ratio: number) => {
       if (!duration) return;
-      const nextTime = ratio * duration;
+      const nextTime = Math.max(0, Math.min(duration, ratio * duration));
       setCurrentTime(nextTime);
       if (currentPiece) {
         playheadsRef.current[currentPiece.id] = nextTime;
       }
+      if (paper && !activeClip) {
+        lastSavedSecRef.current = Math.floor(nextTime);
+        writeProgress(paper.id, { i: idx, t: Math.floor(nextTime), score: scoreRef.current });
+      }
       if (audioRef.current) {
         audioRef.current.currentTime = nextTime;
-      } else if (activeAudioUrl) {
-        const a = new Audio(activeAudioUrl);
-        a.playbackRate = speedRef.current;
-        a.onloadedmetadata = () => {
-          a.currentTime = nextTime;
-          setDuration(a.duration || duration);
-        };
-        a.onerror = () => setAudioFailed(true);
-        audioRef.current = a;
       }
     },
-    [duration, activeAudioUrl, currentPiece]
+    [duration, currentPiece, paper, activeClip, idx]
   );
+
+  const handleSeekBy = useCallback(
+    (deltaSec: number) => {
+      if (!duration) return;
+      const nextTime = Math.max(0, Math.min(duration, currentTimeRef.current + deltaSec));
+      setCurrentTime(nextTime);
+      if (currentPiece) {
+        playheadsRef.current[currentPiece.id] = nextTime;
+      }
+      if (paper && !activeClip) {
+        lastSavedSecRef.current = Math.floor(nextTime);
+        writeProgress(paper.id, { i: idx, t: Math.floor(nextTime), score: scoreRef.current });
+      }
+      if (audioRef.current) {
+        audioRef.current.currentTime = nextTime;
+      }
+      announce(`${deltaSec < 0 ? "Back" : "Forward"} ${Math.abs(deltaSec)} seconds.`);
+    },
+    [duration, currentPiece, paper, activeClip, idx, announce]
+  );
+
+  const cycleSleepMode = useCallback(() => {
+    setSleepMode((cur) => {
+      const next = SLEEP_MODES[(SLEEP_MODES.indexOf(cur) + 1) % SLEEP_MODES.length];
+      announce(SLEEP_ANNOUNCE[next]);
+      return next;
+    });
+  }, [announce]);
+
+  const toggleAudiobook = useCallback(() => {
+    setAudiobook((prev) => {
+      const next = !prev;
+      announce(next ? "Audiobook continuous mode on." : "Audiobook continuous mode off.");
+      return next;
+    });
+  }, [announce]);
 
   const handleSamjhaNahi = useCallback(async () => {
     if (!currentPiece) return;
@@ -578,61 +812,212 @@ function ReaderPageInner() {
     });
   }, [announce]);
 
-  // Keyboard map: ArrowLeft/ArrowRight + full web/index.html parity
+  const handleCertaintyGuess = useCallback(
+    (guess: CertaintyLevel) => {
+      if (!currentPiece?.certainty || !paper) return;
+      if (certaintyGuesses[currentPiece.id]) return;
+
+      setCertaintyGuesses((prev) => ({ ...prev, [currentPiece.id]: guess }));
+      const actual = currentPiece.certainty.level;
+      const isCorrect = guess === actual;
+      playQuizBlip(isCorrect, calmRef.current);
+
+      const reveal =
+        CERTAINTY_OPTIONS.find((o) => o.value === actual)?.revealLabel || actual;
+      announce(
+        `${isCorrect ? "Sahi pakda!" : "Thoda alag nikla."} ${reveal}. ${currentPiece.certainty.section}.`
+      );
+
+      fetch("/api/guess", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          paper_id: paper.id,
+          claim_id: currentPiece.id,
+          intended: actual,
+          guessed: guess,
+        }),
+      }).catch(() => {
+        // Silently ignore if offline or static host
+      });
+    },
+    [currentPiece, paper, certaintyGuesses, announce]
+  );
+
+  const playDoubtAudio = useCallback((url: string) => {
+    if (doubtAudioRef.current) {
+      doubtAudioRef.current.pause();
+      doubtAudioRef.current = null;
+    }
+    const a = new Audio(url);
+    a.playbackRate = speedRef.current;
+    doubtAudioRef.current = a;
+    a.play().catch(() => {
+      // ignore autoplay blocks
+    });
+  }, []);
+
+  const submitDoubt = useCallback(
+    async (rawQuestion: string) => {
+      const q = rawQuestion.trim().slice(0, 300);
+      if (!q || doubtLoading) return;
+
+      // Pause main audio cleanly before answering
+      if (audioRef.current && !audioRef.current.paused) {
+        audioRef.current.pause();
+        setPlaying(false);
+      }
+      if (doubtAudioRef.current) {
+        doubtAudioRef.current.pause();
+        doubtAudioRef.current = null;
+      }
+
+      setDoubtLoading(true);
+      setDoubtError("");
+      setDoubtReply(null);
+
+      try {
+        const res = await fetch("/api/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            question: q,
+            current: (currentPiece?.text || "").slice(0, 800),
+            calm: calmRef.current,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setDoubtError(
+            data.error || "Could not get an answer right now. Try again in a moment."
+          );
+          return;
+        }
+        const replyText =
+          typeof data.text === "string" && data.text.trim()
+            ? data.text.trim()
+            : typeof data.answer === "string"
+            ? data.answer.trim()
+            : "";
+        let audioUrl: string | undefined;
+        if (typeof data.audio === "string" && data.audio.trim()) {
+          audioUrl = data.audio.startsWith("data:")
+            ? data.audio
+            : `data:audio/wav;base64,${data.audio}`;
+        }
+        setDoubtReply({
+          text: replyText || "Is chapter ke notes mein iska seedha jawab nahi mila.",
+          audioUrl,
+        });
+        if (replyText) announce(replyText);
+        if (audioUrl) playDoubtAudio(audioUrl);
+      } catch {
+        setDoubtError(
+          "Ask a doubt runs when connected to the local Python server (python server.py)."
+        );
+      } finally {
+        setDoubtLoading(false);
+      }
+    },
+    [doubtLoading, currentPiece, announce, playDoubtAudio]
+  );
+
+  // Keyboard map: ArrowLeft/ArrowRight + full web/index.html parity + 1/2/3 Pakka ya kachcha + A doubt + ? shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName || "";
-      if (e.key === "Escape" && tapOpen) {
+      const typing = tag === "INPUT" || tag === "TEXTAREA";
+
+      if (e.key === "Escape") {
+        if (shortcutsOpen) {
+          e.preventDefault();
+          setShortcutsOpen(false);
+          return;
+        }
+        if (doubtOpen) {
+          e.preventDefault();
+          setDoubtOpen(false);
+          return;
+        }
+        if (tapOpen) {
+          e.preventDefault();
+          setTapOpen(false);
+          return;
+        }
+      }
+      if (e.key === "?" && !typing) {
         e.preventDefault();
-        setTapOpen(false);
+        setShortcutsOpen((prev) => !prev);
         return;
       }
       if (e.key === "ArrowLeft") {
-        if (tag === "INPUT" || (e.target as HTMLElement | null)?.getAttribute("role") === "slider") return;
+        if (typing || (e.target as HTMLElement | null)?.getAttribute("role") === "slider") return;
         e.preventDefault();
         handleBack();
         return;
       }
       if (e.key === "ArrowRight") {
-        if (tag === "INPUT" || (e.target as HTMLElement | null)?.getAttribute("role") === "slider") return;
+        if (typing || (e.target as HTMLElement | null)?.getAttribute("role") === "slider") return;
         e.preventDefault();
         handleForward();
         return;
       }
       if (e.key === " ") {
-        if (/BUTTON|A|INPUT/.test(tag)) return;
+        if (/BUTTON|A|INPUT|TEXTAREA/.test(tag)) return;
         e.preventDefault();
         handlePlayPause();
         return;
       }
-      if (!lettersOn) return;
-      if (quizOpen && /^[1-3]$/.test(e.key)) {
+      if ((e.key === "[" || e.key === "]") && !typing) {
         e.preventDefault();
-        handleAnswer(Number(e.key) - 1);
+        handleSeekBy(e.key === "[" ? -10 : 10);
         return;
+      }
+      if (!lettersOn || typing) return;
+      if (/^[1-3]$/.test(e.key)) {
+        if (quizOpen) {
+          e.preventDefault();
+          handleAnswer(Number(e.key) - 1);
+          return;
+        }
+        if (currentPiece?.certainty && !certaintyGuesses[currentPiece.id]) {
+          e.preventDefault();
+          handleCertaintyGuess(CERTAINTY_OPTIONS[Number(e.key) - 1].value);
+          return;
+        }
       }
       const k = e.key.toLowerCase();
       if (k === "n") { e.preventDefault(); handleForward(); }
       else if (k === "p") { e.preventDefault(); handleBack(); }
       else if (k === "j") { e.preventDefault(); handleNextHard(); }
-      else if (k === "s" || k === "?") { e.preventDefault(); setWashedClauseIdx(0); setTapOpen(true); }
+      else if (k === "s") { e.preventDefault(); setWashedClauseIdx(0); setTapOpen(true); }
+      else if (k === "a") {
+        e.preventDefault();
+        setShortcutsOpen(false);
+        setDoubtOpen((prev) => !prev);
+      }
       else if (k === "g") { e.preventDefault(); handleHearGraph(); }
       else if (k === "r") { e.preventDefault(); goTo(idx, true, { pushHistory: false }); }
       else if (k === "c") { e.preventDefault(); toggleCalm(); }
       else if (k === "f") {
         e.preventDefault();
-        router.push(mode === "full" ? `/focus/?p=full&i=${idx}` : `/focus/?i=${idx}`);
+        const qs = new URLSearchParams();
+        if (paperParam) qs.set("paper", paperParam);
+        else if (legacyMode === "full") qs.set("p", "full");
+        if (isLive) qs.set("live", "1");
+        qs.set("i", String(idx));
+        router.push(`/focus/?${qs.toString()}`);
       } else if (k === "h") {
         e.preventDefault();
-        announce("Space play or pause. ArrowLeft or P back. ArrowRight or N next. J next hard part. S samjha nahi. G hear the graph. C calm mode.");
+        announce("Space play or pause. [ back 10 seconds. ] forward 10 seconds. ArrowLeft or P back. ArrowRight or N next. J next hard part. S samjha nahi. A ask a doubt. ? keyboard shortcuts. G hear the graph. 1, 2, 3 guess pakka ya kachcha. C calm mode.");
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
-    lettersOn, quizOpen, idx, mode, router, tapOpen,
-    handleBack, handleForward, handlePlayPause, handleAnswer, goTo, handleNextHard, handleHearGraph, toggleCalm, announce,
+    lettersOn, quizOpen, currentPiece, certaintyGuesses, idx, paperParam, legacyMode, isLive, router, tapOpen, doubtOpen, shortcutsOpen,
+    handleBack, handleForward, handlePlayPause, handleSeekBy, handleAnswer, handleCertaintyGuess, goTo, handleNextHard, handleHearGraph, toggleCalm, announce,
   ]);
 
   const displayedText = activeClip ? activeClip.text : currentPiece?.text || "";
@@ -737,6 +1122,9 @@ function ReaderPageInner() {
 
   const totalIdeas = paper?.pieces.length || 8;
   const overallProgress = totalIdeas > 0 ? (idx + 1) / totalIdeas : 0;
+  const paperTitle = paper?.title || "Attention Is All You Need";
+  const paperMeta = getPaperMetaLabel(paperKey, isLive, paper?.id);
+  const pickedCertainty = currentPiece ? certaintyGuesses[currentPiece.id] || null : null;
 
   return (
     <div className="min-h-dvh bg-[#fdf9ef] text-[#09090b] flex flex-col justify-between">
@@ -760,14 +1148,23 @@ function ReaderPageInner() {
           </button>
         }
         right={
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <div className="pp-breadcrumb flex items-center gap-2 mr-1">
               <Link href="/paper/" className="text-[#55555c] hover:text-[#09090b] transition-colors">
                 All ideas
               </Link>
               <span className="opacity-40">/</span>
-              <span className="text-[#09090b] font-medium">Attention Is All You Need</span>
+              <span className="text-[#09090b] font-medium truncate max-w-[220px]">{paperTitle}</span>
             </div>
+            <button
+              type="button"
+              aria-pressed={audiobook}
+              onClick={toggleAudiobook}
+              className="pp-toggle-pill"
+              title="Auto-play next chapter seamlessly"
+            >
+              Audiobook
+            </button>
             <button
               type="button"
               aria-pressed={calm}
@@ -784,6 +1181,16 @@ function ReaderPageInner() {
             >
               Keys
             </button>
+            <button
+              type="button"
+              aria-pressed={shortcutsOpen}
+              aria-label="Keyboard shortcuts"
+              title="Keyboard shortcuts (?)"
+              onClick={() => setShortcutsOpen((v) => !v)}
+              className="pp-toggle-pill"
+            >
+              ?
+            </button>
           </div>
         }
       />
@@ -792,9 +1199,9 @@ function ReaderPageInner() {
         {/* Left: Lime paper card 330x430 with ALL ideas scrollable, scrollbar hidden */}
         <aside className="pp-card pp-reader-card pp-card-in" aria-label="Paper outline">
           <div className="shrink-0">
-            <p className="pp-meta m-0">arXiv · 1706.03762 · cs.CL</p>
+            <p className="pp-meta m-0">{paperMeta}</p>
             <h2 className="pp-serif text-[25px] leading-[1.08] text-[#09090b] mt-2 mb-0">
-              Attention Is All You Need
+              {paperTitle}
             </h2>
             <hr className="border-0 border-t border-[#09090b]/15 my-3.5" />
           </div>
@@ -803,6 +1210,7 @@ function ReaderPageInner() {
             {(paper?.pieces || []).map((piece, index) => {
               const isCurrent = index === idx;
               const icon = IDEA_ICONS[index % IDEA_ICONS.length];
+              const pieceDur = piece.audio && peaksData ? peaksData.durations[piece.audio] || 0 : 0;
               return (
                 <li key={piece.id}>
                   <button
@@ -820,16 +1228,23 @@ function ReaderPageInner() {
                       <span className="tabular-nums text-[11px] shrink-0 w-3.5">{index + 1}</span>
                       <span className="truncate">{piece.section}</span>
                     </span>
-                    <RoughIcon name={icon} size={17} className="shrink-0" />
+                    <span className="inline-flex items-center gap-1.5 shrink-0">
+                      {pieceDur > 0 && (
+                        <span className="tabular-nums text-[11px] text-[#09090b]/65">
+                          {formatTime(pieceDur)}
+                        </span>
+                      )}
+                      <RoughIcon name={icon} size={17} className="shrink-0" />
+                    </span>
                   </button>
                 </li>
               );
             })}
           </ol>
 
-          <div className="shrink-0 flex items-center justify-between text-[11px] text-[#09090b]/60 pt-4 border-t border-[#09090b]/10 mt-3">
+          <div className="shrink-0 flex items-center justify-between text-[11px] text-[#09090b]/60 pt-4 border-t border-[#09090b]/10 mt-3 tabular-nums">
             <span>{totalIdeas} ideas</span>
-            <span>{Math.max(1, Math.round(totalSec / 60))} min</span>
+            <span>{formatTime(totalSec)} total</span>
           </div>
         </aside>
 
@@ -1000,24 +1415,46 @@ function ReaderPageInner() {
 
               {/* ALWAYS-MOUNTED Waveform pill — never lost or reset when closing Line Tap */}
               <div className="pp-wave-pill mt-6">
-                <button
-                  type="button"
-                  onClick={handlePlayPause}
-                  disabled={audioFailed}
-                  aria-label={audioFailed ? "audio nahi mila" : playing ? "Pause" : "Play"}
-                  className="w-[40px] h-[40px] rounded-full bg-[#09090b] text-white inline-flex items-center justify-center shrink-0 border-0 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
-                >
-                  {playing ? (
-                    <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                      <rect x="3" y="2.5" width="3.5" height="11" rx="1" />
-                      <rect x="9.5" y="2.5" width="3.5" height="11" rx="1" />
-                    </svg>
-                  ) : (
-                    <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                      <path d="M4.2 2.6 L13.4 8 L4.2 13.4 Z" />
-                    </svg>
-                  )}
-                </button>
+                <div className="inline-flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleSeekBy(-10)}
+                    disabled={audioFailed || !duration}
+                    aria-label="Back 10 seconds"
+                    title="Back 10s ([)"
+                    className="px-1.5 py-1 rounded-[8px] border border-[#09090b]/25 bg-transparent hover:bg-[#09090b]/8 text-[11px] font-semibold text-[#09090b] tabular-nums cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                  >
+                    -10s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePlayPause}
+                    disabled={audioFailed}
+                    aria-label={audioFailed ? "audio nahi mila" : playing ? "Pause" : "Play"}
+                    className="w-[40px] h-[40px] rounded-full bg-[#09090b] text-white inline-flex items-center justify-center shrink-0 border-0 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                  >
+                    {playing ? (
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                        <rect x="3" y="2.5" width="3.5" height="11" rx="1" />
+                        <rect x="9.5" y="2.5" width="3.5" height="11" rx="1" />
+                      </svg>
+                    ) : (
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                        <path d="M4.2 2.6 L13.4 8 L4.2 13.4 Z" />
+                      </svg>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSeekBy(10)}
+                    disabled={audioFailed || !duration}
+                    aria-label="Forward 10 seconds"
+                    title="Forward 10s (])"
+                    className="px-1.5 py-1 rounded-[8px] border border-[#09090b]/25 bg-transparent hover:bg-[#09090b]/8 text-[11px] font-semibold text-[#09090b] tabular-nums cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                  >
+                    +10s
+                  </button>
+                </div>
 
                 <div className="flex-1 min-w-0">
                   <Waveform
@@ -1046,6 +1483,21 @@ function ReaderPageInner() {
                 >
                   {speed}x
                 </button>
+
+                <button
+                  type="button"
+                  onClick={cycleSleepMode}
+                  aria-pressed={sleepMode !== "off"}
+                  aria-label={`Sleep timer: ${SLEEP_LABELS[sleepMode]}`}
+                  title="Sleep timer (Off / 5m / 10m / End of chapter)"
+                  className={`px-2.5 py-1 rounded-[8px] border text-[12px] font-semibold cursor-pointer shrink-0 transition-colors ${
+                    sleepMode !== "off"
+                      ? "border-[#09090b] bg-[#09090b] text-[#fdf9ef]"
+                      : "border-[#09090b]/30 bg-white text-[#09090b]"
+                  }`}
+                >
+                  {SLEEP_LABELS[sleepMode]}
+                </button>
               </div>
 
               <hr className="border-0 border-t border-[#09090b]/12 my-5" />
@@ -1057,6 +1509,80 @@ function ReaderPageInner() {
                   Tap any line to hear why it mattered.
                 </strong>
               </p>
+
+              {/* Interactive Pakka ya kachcha? card when certainty metadata is present */}
+              {currentPiece.certainty && (
+                <div
+                  className="mt-5 p-4 rounded-[16px] border-[1.5px] border-[#09090b] bg-white max-w-[56ch]"
+                  aria-label="Pakka ya kachcha claim check"
+                >
+                  <div className="flex items-baseline justify-between gap-2">
+                    <p className="pp-serif text-[19px] leading-tight text-[#09090b] m-0">
+                      Pakka ya kachcha?
+                    </p>
+                    <span className="text-[11px] text-[#55555c]">
+                      {pickedCertainty ? "Revealed" : "Keys 1 · 2 · 3"}
+                    </span>
+                  </div>
+                  {!pickedCertainty && (
+                    <p className="mt-1.5 mb-0 text-[13px] text-[#55555c]">
+                      Guess karo: ye claim paper mein measured hai, authors ka andaza hai, ya proof nahi hai?
+                    </p>
+                  )}
+
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {CERTAINTY_OPTIONS.map((opt) => {
+                      const isPicked = pickedCertainty === opt.value;
+                      const isActual = currentPiece.certainty!.level === opt.value;
+                      const revealed = pickedCertainty !== null;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          disabled={revealed}
+                          aria-pressed={isPicked}
+                          onClick={() => handleCertaintyGuess(opt.value)}
+                          className={`px-3.5 py-2 rounded-[10px] border-[1.5px] border-[#09090b] text-[13px] font-medium transition-colors cursor-pointer disabled:cursor-default ${
+                            revealed && isActual
+                              ? "bg-[#09090b] text-[#fdf9ef]"
+                              : revealed && isPicked && !isActual
+                              ? "bg-[#ffb7d3] text-[#09090b]"
+                              : "bg-[#fdf9ef] text-[#09090b] hover:bg-[#d5ee84]"
+                          }`}
+                        >
+                          <span className="opacity-60 mr-1.5 tabular-nums">{opt.keyNum}</span>
+                          {opt.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {pickedCertainty && (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className="mt-3.5 pt-3.5 border-t border-[#09090b]/12"
+                    >
+                      <p className="text-[13px] font-semibold text-[#09090b] m-0">
+                        {pickedCertainty === currentPiece.certainty.level
+                          ? "Sahi pakda! "
+                          : "Asli rating: "}
+                        {CERTAINTY_OPTIONS.find((o) => o.value === currentPiece.certainty!.level)?.revealLabel}
+                      </p>
+                      {currentPiece.certainty.quote && (
+                        <blockquote className="mt-2 mb-0 pl-3 border-l-2 border-[#09090b] text-[13px] leading-[1.55] text-[#09090b]/85 italic">
+                          “{currentPiece.certainty.quote}”
+                        </blockquote>
+                      )}
+                      {currentPiece.certainty.section && (
+                        <p className="mt-1.5 mb-0 text-[11px] text-[#55555c]">
+                          Section: {currentPiece.certainty.section}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {currentPiece.notes && !quizOpen && (
                 <div className="mt-4">
@@ -1101,7 +1627,7 @@ function ReaderPageInner() {
                 </div>
               )}
 
-              {/* Buttons: Aage badho (solid ink) + Samjha nahi (outlined) + micro */}
+              {/* Buttons: Aage badho (solid ink) + Samjha nahi (outlined) + Ask a doubt (outlined) */}
               <div className="mt-6 flex flex-wrap items-center gap-3">
                 <button
                   type="button"
@@ -1120,10 +1646,115 @@ function ReaderPageInner() {
                 >
                   Samjha nahi
                 </button>
+                <button
+                  type="button"
+                  aria-expanded={doubtOpen}
+                  onClick={() => {
+                    setShortcutsOpen(false);
+                    setDoubtOpen((v) => !v);
+                  }}
+                  className="px-5 py-2.5 rounded-[10px] bg-transparent text-[#09090b] pp-serif text-[16px] border-[1.5px] border-[#09090b] cursor-pointer"
+                >
+                  Ask a doubt
+                </button>
                 <span className="hidden sm:inline text-[12px] text-[#55555c]/80 ml-1">
                   ya kisi bhi line pe tap karo
                 </span>
               </div>
+
+              {/* Ask a Doubt slide-up cream-and-ink card */}
+              {doubtOpen && (
+                <div
+                  role="region"
+                  aria-label="Ask a doubt"
+                  className="mt-5 p-4 rounded-[16px] border-[1.5px] border-[#09090b] bg-[#fdf9ef] max-w-[56ch]"
+                  style={{ boxShadow: "0 6px 0 #09090b" }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="pp-meta m-0">ASK A DOUBT · KEY A</p>
+                    <button
+                      type="button"
+                      onClick={() => setDoubtOpen(false)}
+                      aria-label="Close ask a doubt"
+                      className="bg-transparent border-0 p-1 text-[#55555c] hover:text-[#09090b] cursor-pointer text-[16px] leading-none"
+                    >
+                      ×
+                    </button>
+                  </div>
+
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    {DOUBT_CHIPS.map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        disabled={doubtLoading}
+                        onClick={() => {
+                          setDoubtInput(chip);
+                          submitDoubt(chip);
+                        }}
+                        className="px-3 py-1 rounded-full border-[1.5px] border-[#09090b] bg-white hover:bg-[#d5ee84] text-[12px] font-medium text-[#09090b] cursor-pointer transition-colors disabled:opacity-50"
+                      >
+                        {chip}
+                      </button>
+                    ))}
+                  </div>
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      submitDoubt(doubtInput);
+                    }}
+                    className="mt-3 flex items-center gap-2"
+                  >
+                    <input
+                      type="text"
+                      value={doubtInput}
+                      onChange={(e) => setDoubtInput(e.target.value)}
+                      placeholder="Is chapter ke baare mein koi bhi sawaal pucho…"
+                      aria-label="Type your doubt"
+                      maxLength={300}
+                      autoFocus
+                      className="flex-1 min-w-0 px-3.5 py-2 rounded-[10px] border-[1.5px] border-[#09090b] bg-white text-[13px] text-[#09090b] placeholder:text-[#55555c]/70"
+                    />
+                    <button
+                      type="submit"
+                      disabled={doubtLoading || !doubtInput.trim()}
+                      className="px-4 py-2 rounded-[10px] bg-[#09090b] text-[#fdf9ef] border-[1.5px] border-[#09090b] pp-serif text-[14px] cursor-pointer shrink-0 disabled:opacity-45"
+                    >
+                      {doubtLoading ? "Soch raha…" : "Pucho"}
+                    </button>
+                  </form>
+
+                  {doubtError && (
+                    <p role="status" className="mt-3 mb-0 text-[13px] text-[#55555c]">
+                      {doubtError}
+                    </p>
+                  )}
+
+                  {doubtReply && (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className="mt-3.5 pt-3.5 border-t border-[#09090b]/15"
+                    >
+                      <p className="text-[14px] leading-[1.6] text-[#09090b] m-0">
+                        {doubtReply.text}
+                      </p>
+                      {doubtReply.audioUrl && (
+                        <div className="mt-2.5 flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => playDoubtAudio(doubtReply.audioUrl!)}
+                            className="px-3 py-1 rounded-[8px] border-[1.5px] border-[#09090b] bg-white hover:bg-[#d5ee84] text-[12px] font-medium text-[#09090b] cursor-pointer"
+                          >
+                            Replay voice
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <p role="status" aria-live="polite" className="sr-only">
                 {statusMsg}
@@ -1132,6 +1763,58 @@ function ReaderPageInner() {
           )}
         </section>
       </main>
+
+      {/* Tactile Keyboard Shortcuts Cheat-Sheet overlay (? key) */}
+      {shortcutsOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#09090b]/45 px-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShortcutsOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="shortcuts-title"
+            className="w-full max-w-[420px] bg-[#fdf9ef] border-[1.5px] border-[#09090b] rounded-[16px] p-6 text-[#09090b]"
+            style={{ boxShadow: "0 10px 0 #09090b" }}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="pp-meta m-0">HANDS-FREE CONTROLS</p>
+                <h2 id="shortcuts-title" className="pp-serif text-[24px] leading-[1.1] mt-1 mb-0">
+                  Keyboard shortcuts
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShortcutsOpen(false)}
+                aria-label="Close shortcuts"
+                className="w-8 h-8 rounded-full border-[1.5px] border-[#09090b]/30 bg-transparent text-[#09090b] hover:border-[#09090b] cursor-pointer inline-flex items-center justify-center text-[18px] leading-none shrink-0"
+              >
+                ×
+              </button>
+            </div>
+
+            <ul className="list-none p-0 mt-5 mb-0 flex flex-col gap-2.5">
+              {SHORTCUT_ITEMS.map((item) => (
+                <li
+                  key={item.keys}
+                  className="flex items-center justify-between gap-3 py-1.5 border-b border-[#09090b]/10 last:border-b-0"
+                >
+                  <span className="text-[13px] text-[#09090b]/85">{item.label}</span>
+                  <kbd
+                    className="px-2.5 py-0.5 rounded-[6px] border-[1.5px] border-[#09090b] bg-white text-[12px] font-semibold text-[#09090b] font-mono shrink-0"
+                    style={{ boxShadow: "0 2px 0 #09090b" }}
+                  >
+                    {item.keys}
+                  </kbd>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
 
       {/* Bottom progress track */}
       <footer className="w-full max-w-[1180px] mx-auto px-5 sm:px-8 pb-5 pt-2 flex items-center gap-4 text-[11px] text-[#55555c] tabular-nums">

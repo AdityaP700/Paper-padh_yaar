@@ -1,0 +1,145 @@
+{
+ "id": "cot",
+ "title": "Chain-of-Thought Prompting Elicits Reasoning\nin Large Language Models",
+ "lang": "en-IN",
+ "pieces": [
+  {
+   "id": "cl01",
+   "section": "Abstract",
+   "mood": "wow",
+   "level": 2,
+   "text": "ये पक्का है, they measured this. They showed that feeding a massive model just a few step by step math demos helps it ace tough word problems. Here is my example: a learner jots down each arithmetic step before giving the final reply. From the Abstract, this beats even finely tuned rivals on benchmark tests.",
+   "audio": "audio/cl01.mp3",
+   "again": {
+    "text": "In simple words, this is one of the main findings reported in this section.",
+    "audio": "audio/cl01_again.mp3"
+   },
+   "certainty": {
+    "level": "pakka",
+    "quote": "For instance, prompting a PaLM 540B with just eight chain-of-thought exemplars achieves state-of-the-art accuracy on the GSM8K benchmark of math word problems, surpassing even finetuned GPT-3 with a verifier.",
+    "section": "Abstract",
+    "prism_probabilities": {
+     "pakka": 0.9321,
+     "lagta_hai": 0.0204,
+     "proof_kahan": 0.0475
+    },
+    "needs_review": false
+   }
+  },
+  {
+   "id": "cl02",
+   "section": "2 Chain-of-Thought Prompting",
+   "mood": "curious",
+   "level": 3,
+   "text": "उन्हें लगता है, they suspect… A chain of thought gives an interpretable view of model behavior so we can debug reasoning errors. Here is my example: picture a model solving a math problem by writing out each step before the final answer. In Section 2, the authors add that fully characterizing model computations remains an open question.",
+   "audio": "audio/cl02.mp3",
+   "again": {
+    "text": "In simple words, A chain of thought gives an interpretable view of model behavior that can help debug reasoning errors, though fully characterizing model computations remains unresolved.",
+    "audio": "audio/cl02_again.mp3"
+   },
+   "certainty": {
+    "level": "lagta_hai",
+    "quote": "Second, a chain of thought provides an interpretable window into the behavior of the model, suggesting how it might have arrived at a particular answer and providing opportunities to debug where the reasoning path went wrong (although fully characterizing a model's computations that support an answer remains an open question).",
+    "section": "2 Chain-of-Thought Prompting",
+    "prism_probabilities": {
+     "pakka": 0.0645,
+     "lagta_hai": 0.4698,
+     "proof_kahan": 0.4657
+    },
+    "needs_review": true
+   }
+  },
+  {
+   "id": "cl03",
+   "section": "2 Chain-of-Thought Prompting",
+   "mood": "doubt",
+   "level": 3,
+   "text": "रुको, proof कहाँ है? … You can make a large language model show step by step thinking just by adding solved reasoning examples to the prompt. Here is my example: if you give it a math word problem with a worked out answer first, it will start explaining its own steps. In Section 2, the authors show this works for chain of thought prompting.",
+   "audio": "audio/cl03.mp3",
+   "again": {
+    "text": "In simple words, Chain-of-thought reasoning can be easily triggered in large pre-trained models by adding reasoning examples to few-shot prompts.",
+    "audio": "audio/cl03_again.mp3"
+   },
+   "certainty": {
+    "level": "proof_kahan",
+    "quote": "Finally, chain-of-thought reasoning can be readily elicited in sufficiently large off-the-shelf language models simply by including examples of chain of thought sequences into the exemplars of few-shot prompting.",
+    "section": "2 Chain-of-Thought Prompting",
+    "prism_probabilities": {
+     "pakka": 0.1496,
+     "lagta_hai": 0.1586,
+     "proof_kahan": 0.6917
+    },
+    "needs_review": true
+   }
+  },
+  {
+   "id": "cl04",
+   "section": "3.2 Results",
+   "mood": "wow",
+   "level": 2,
+   "text": "ये पक्का है, they measured this. Chain of thought prompting does not help small models but only boosts performance for models around one hundred billion parameters or larger. Here is my example: a small model stays flat while a giant model jumps up. In Section three point two Results they show this pattern.",
+   "audio": "audio/cl04.mp3",
+   "again": {
+    "text": "In simple words, Chain-of-thought prompting fails to improve small models and only boosts performance for models around 100 billion parameters or larger.",
+    "audio": "audio/cl04_again.mp3"
+   },
+   "certainty": {
+    "level": "pakka",
+    "quote": "That is, chain-of-thought prompting does not positively impact performance for small models, and only yields performance gains when used with models of ∼100B parameters.",
+    "section": "3.2 Results",
+    "prism_probabilities": {
+     "pakka": 0.9211,
+     "lagta_hai": 0.0295,
+     "proof_kahan": 0.0495
+    },
+    "needs_review": false
+   }
+  },
+  {
+   "id": "cl05",
+   "section": "4 Commonsense Reasoning",
+   "mood": "wow",
+   "level": 2,
+   "text": "ये पक्का है, they measured this. In Section four, the paper shows that chain of thought prompting helped the PaLM model beat earlier top scores and a sports fan on two tests. Here is my example: it scored seventy five point six percent on StrategyQA while the old best was sixty nine point four percent.",
+   "audio": "audio/cl05.mp3",
+   "again": {
+    "text": "In simple words, PaLM 540B with chain-of-thought prompting achieved higher accuracy on StrategyQA and sports understanding than prior state-of-the-art and human baselines.",
+    "audio": "audio/cl05_again.mp3"
+   },
+   "certainty": {
+    "level": "pakka",
+    "quote": "With chain-of-thought prompting, PaLM 540B achieved strong performance relative to baselines, outperforming the prior state of the art on StrategyQA (75.6% vs 69.4%) and outperforming an unaided sports enthusiast on sports understanding (95.4% vs 84%).",
+    "section": "4 Commonsense Reasoning",
+    "prism_probabilities": {
+     "pakka": 0.9667,
+     "lagta_hai": 0.0183,
+     "proof_kahan": 0.015
+    },
+    "needs_review": false
+   }
+  },
+  {
+   "id": "cl06",
+   "section": "3.3 Ablation Study",
+   "mood": "curious",
+   "level": 3,
+   "text": "उन्हें लगता है, they suspect… The authors think that step by step prompts help the model recall facts it already learned before training. Here is my example: a student writing out math steps before answering a quiz. In Section three point three, the authors discuss this idea during their ablation study.",
+   "audio": "audio/cl06.mp3",
+   "again": {
+    "text": "In simple words, The authors suggest that chain-of-thought prompts might help models access knowledge learned during pretraining.",
+    "audio": "audio/cl06_again.mp3"
+   },
+   "certainty": {
+    "level": "lagta_hai",
+    "quote": "Another potential benefit of chain-of-thought prompting could simply be that such prompts allow the model to better access relevant knowledge acquired during pretraining.",
+    "section": "3.3 Ablation Study",
+    "prism_probabilities": {
+     "pakka": 0.0465,
+     "lagta_hai": 0.9057,
+     "proof_kahan": 0.0478
+    },
+    "needs_review": false
+   }
+  }
+ ]
+}

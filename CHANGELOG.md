@@ -2,6 +2,9 @@
 
 Newest first. One line per change: date, who (Antigravity, Claude Code or person), what, why.
 
+## 2026-12-29
+- Antigravity: built end-to-end live paper ingestion (`app/pipeline/build_paper.py` + `server.py` `/api/ingest`, `/api/jobs/<id>`, `/api/papers`, `/live/<id>/`, `/api/guess`, `/api/guesses/summary`), generated full Sarvam Document AI + 105B + Prism + expressive TTS audio bundles for LoRA (`2106.09685`, 6 claims / 12 MP3s) and Chain-of-Thought (`2201.11903`, 6 claims / 12 MP3s) into `frontend/public/papers/`, expanded Library to 10 iconic papers with 1-click live arXiv generation + PDF upload modal + Continue Listening bar, and added KukuFM/PocketFM-style Audiobook Mode (`Audiobook` continuous chapter autoplay, `-10s`/`+10s`, Sleep Timer, chapter durations, exact playhead resume, `"Pakka ya kachcha?"` guess flow) while keeping the cream paper-pile UI intact.
+
 ## 2026-12-26
 - Antigravity: Step 3 claims pipeline (`app/pipeline/claims.py` + cached `prism()` in `app/sarvam.py`): extracted 8 verbatim-verified Attention claims via Sarvam 105B and rated each with Sarvam Prism (`POST /v2/systemone`, `sarvam-prism`) + hedge-word rule into `data/attention/claims.json` and `claims_review.md` (`28.4 BLEU` -> `pakka` 0.99, `"We suspect"` -> `lagta_hai` 1.00).
 - Antigravity: Step 2 honest live app: replaced fake Library counts/progress with real `readProgress` (`0 / 8 ideas` on fresh profile, `"1 paper ready, 8 ideas"`, `"Coming soon"` only on unready papers), updated Home subline to match what works today, hedged `s4` in `cuts/attention.json` (`"They suspect huge scores do that to softmax"`), re-recorded 1 changed TTS line, updated `peaks.json`, and rebuilt `frontend/out/`.

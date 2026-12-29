@@ -1,34 +1,69 @@
-"""Serve the player and the "ask a doubt" API. The Sarvam key stays on this server.
+"""Serve the player, live PDF/arXiv ingestion, claims guess tracking, and "ask a doubt" API.
 
     python server.py            then open http://localhost:8000
 
-Money guard: MAX_PER_DAY paid actions for everyone together (the real cap), and MAX_PER_HOUR
-per visitor so one person cannot use it all. Counts are kept in memory and reset on restart.
+The Sarvam key stays on this server. Money guard caps paid actions per visitor per hour
+and for everyone together per day. Counts are kept in memory and reset on restart.
 """
 
 import base64
+import hashlib
+import io
 import json
 import os
 import re
 import threading
 import time
+import urllib.request
+import uuid
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 from app import doubt, sarvam
-from app.config import ROOT, env
+from app.config import DATA, ROOT, env, paper_dir
 
-WEB = str(ROOT / "web")
+FRONTEND_OUT = ROOT / "frontend" / "out"
+WEB = ROOT / "web"
+
 MAX_PER_HOUR = int(env("ASK_PER_HOUR", "15"))
 MAX_PER_DAY = int(env("ASK_PER_DAY", "150"))
+INGEST_PER_HOUR = int(env("INGEST_PER_HOUR", "10"))
+INGEST_PER_DAY = int(env("INGEST_PER_DAY", "50"))
+GUESS_PER_HOUR = int(env("GUESS_PER_HOUR", "120"))
+
 MAX_BODY = 2_000_000
+MAX_INGEST_BODY = 16 * 1024 * 1024
+MAX_GUESS_BODY = 4_096
+MAX_DOWNLOAD_BYTES = 32 * 1024 * 1024
+MAX_INGEST_PAGES = 10
+
 TYPES = {"audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "mp4", "audio/wav": "wav"}
+GUESS_LEVELS = ("pakka", "lagta_hai", "proof_kahan")
+
+PAPER_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
+CLAIM_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,40}$")
+ARXIV_ID_RE = re.compile(r"^\d{4}\.\d{4,5}(v\d+)?$")
+ARXIV_URL_RE = re.compile(r"^https?://(?:www\.)?arxiv\.org/(?:abs|pdf)/([^/?#]+?)(?:\.pdf)?(?:[?#].*)?$", re.I)
+RANGE_RE = re.compile(r"bytes=(\d+)-(\d*)")
 
 lock = threading.Lock()
 visits, day = {}, []
 
+ingest_lock = threading.Lock()
+ingest_visits, ingest_day = {}, []
+
+guess_lock = threading.Lock()
+guess_visits = {}
+guess_file_lock = threading.Lock()
+
+jobs_lock = threading.Lock()
+JOBS = {}
+ACTIVE_PAPER_JOBS = {}  # paper_id -> job_id while queued/running
+
 
 def allowed(who, now=None):
-    """Count one paid action. False when this visitor, or everyone today, is over the cap."""
+    """Count one paid Q&A action. False when this visitor, or everyone today, is over the cap."""
     now = now or time.time()
     with lock:
         day[:] = [t for t in day if now - t < 86400]
@@ -41,6 +76,32 @@ def allowed(who, now=None):
         return ok
 
 
+def ingest_allowed(who, now=None):
+    """Count one live paper ingestion job against its own hourly/daily cap."""
+    now = now or time.time()
+    with ingest_lock:
+        ingest_day[:] = [t for t in ingest_day if now - t < 86400]
+        mine = [t for t in ingest_visits.get(who, []) if now - t < 3600]
+        ok = len(ingest_day) < INGEST_PER_DAY and len(mine) < INGEST_PER_HOUR
+        if ok:
+            ingest_day.append(now)
+            mine.append(now)
+        ingest_visits[who] = mine
+        return ok
+
+
+def guess_allowed(who, now=None):
+    """Separate per-visitor hourly rate limit for anonymized certainty guesses."""
+    now = now or time.time()
+    with guess_lock:
+        mine = [t for t in guess_visits.get(who, []) if now - t < 3600]
+        ok = len(mine) < GUESS_PER_HOUR
+        if ok:
+            mine.append(now)
+        guess_visits[who] = mine
+        return ok
+
+
 def field(body, name, limit, required=True):
     value = body.get(name, "")
     if not isinstance(value, str) or len(value) > limit or (required and not value.strip()):
@@ -48,9 +109,262 @@ def field(body, name, limit, required=True):
     return " ".join(value.split())
 
 
+def parse_arxiv_id(raw: str) -> str:
+    """Extract and validate an arXiv ID from a bare ID or arxiv.org URL."""
+    if not isinstance(raw, str):
+        raise ValueError("arxiv")
+    s = raw.strip()
+    if s.lower().startswith("arxiv:"):
+        s = s[6:].strip()
+    m = ARXIV_URL_RE.match(s)
+    if m:
+        s = m.group(1).strip()
+    if not ARXIV_ID_RE.fullmatch(s):
+        raise ValueError("arxiv")
+    return s
+
+
+def slugify_filename(filename: str, content_bytes: bytes) -> str:
+    stem = Path(filename).stem.lower()
+    slug = re.sub(r"[^a-z0-9]+", "_", stem).strip("_")[:32] or "paper"
+    short_hash = hashlib.sha256(content_bytes).hexdigest()[:8]
+    return f"{slug}_{short_hash}"
+
+
+def static_root() -> str:
+    return str(FRONTEND_OUT if FRONTEND_OUT.is_dir() else WEB)
+
+
+def _read_paper_summary(paper_json: Path, paper_id: str, base: str, live: bool):
+    try:
+        doc = json.loads(paper_json.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    pieces = doc.get("pieces")
+    ideas = len(pieces) if isinstance(pieces, list) else 0
+    title = doc.get("title") if isinstance(doc.get("title"), str) and doc.get("title").strip() else paper_id
+    return {"id": paper_id, "title": title, "ideas": ideas, "base": base, "live": live}
+
+
+def list_papers() -> list[dict]:
+    """Scan static frontend papers directories and live data/*/export/paper.json."""
+    by_id = {}
+    for papers_dir in (ROOT / "frontend" / "public" / "papers", FRONTEND_OUT / "papers"):
+        if not papers_dir.is_dir():
+            continue
+        for entry in sorted(papers_dir.iterdir()):
+            if not entry.is_dir() or not PAPER_ID_RE.fullmatch(entry.name):
+                continue
+            pjson = entry / "paper.json"
+            if pjson.is_file():
+                item = _read_paper_summary(pjson, entry.name, f"/papers/{entry.name}/", False)
+                if item:
+                    by_id[entry.name] = item
+
+    if DATA.is_dir():
+        for pjson in sorted(DATA.glob("*/export/paper.json")):
+            pid = pjson.parent.parent.name
+            if pid.startswith("_") or not PAPER_ID_RE.fullmatch(pid):
+                continue
+            item = _read_paper_summary(pjson, pid, f"/live/{pid}/", True)
+            if item:
+                by_id[pid] = item
+
+    return list(by_id.values())
+
+
+def _set_job(job_id: str, **updates):
+    with jobs_lock:
+        job = JOBS.get(job_id)
+        if job is not None:
+            job.update(updates)
+
+
+def _download_arxiv_pdf(arxiv_id: str) -> bytes:
+    url = f"https://arxiv.org/pdf/{arxiv_id}.pdf"
+    req = urllib.request.Request(url, headers={"User-Agent": "PaperPadhYaar/1.0"})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        chunks = []
+        total = 0
+        while True:
+            buf = resp.read(65536)
+            if not buf:
+                break
+            total += len(buf)
+            if total > MAX_DOWNLOAD_BYTES:
+                raise ValueError("PDF exceeds size limit")
+            chunks.append(buf)
+    data = b"".join(chunks)
+    if not data.startswith(b"%PDF-"):
+        raise ValueError("Downloaded file is not a PDF")
+    return data
+
+
+def _trim_pdf_bytes(pdf_bytes: bytes) -> tuple[bytes, int, bool]:
+    """Trim PDF to first MAX_INGEST_PAGES pages so Document AI finishes in 1 fast job."""
+    import pypdf
+
+    reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
+    total_pages = len(reader.pages)
+    if total_pages <= MAX_INGEST_PAGES:
+        return pdf_bytes, total_pages, False
+    writer = pypdf.PdfWriter()
+    for page in reader.pages[:MAX_INGEST_PAGES]:
+        writer.add_page(page)
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue(), total_pages, True
+
+
+def _run_ingest_job(job_id: str, paper_id: str, arxiv_id: str | None, pdf_bytes: bytes | None):
+    stage = "downloading"
+    try:
+        _set_job(job_id, status="running", stage="downloading",
+                 detail="Downloading PDF from arXiv..." if arxiv_id else "Preparing uploaded PDF...")
+        pdir = paper_dir(paper_id)
+        pdf_path = pdir / "source.pdf"
+
+        raw_bytes = _download_arxiv_pdf(arxiv_id) if arxiv_id else pdf_bytes
+        trimmed_bytes, total_pages, was_trimmed = _trim_pdf_bytes(raw_bytes)
+        pdf_path.write_bytes(trimmed_bytes)
+        if was_trimmed:
+            _set_job(job_id, detail=f"Trimmed {total_pages}-page PDF to first {MAX_INGEST_PAGES} pages.")
+
+        stage = "parsing"
+        _set_job(job_id, stage="parsing", detail="Reading layout, equations, and figures...")
+        if not (pdir / "parsed.json").is_file():
+            from app.pipeline import parse as parse_mod
+            parse_mod.parse(pdf_path, paper_id)
+
+        stage = "chunking"
+        _set_job(job_id, stage="chunking", detail="Breaking paper into one idea per chunk...")
+        if not (pdir / "chunks.json").is_file():
+            from app.pipeline import chunk as chunk_mod
+            chunk_mod.chunk(paper_id)
+
+        stage = "rating_claims"
+        _set_job(job_id, stage="rating_claims", detail="Rating main claims and evidence strength...")
+        if not (pdir / "claims.json").is_file():
+            from app.pipeline import claims as claims_mod
+            claims_mod.run(paper_id)
+
+        stage = "recording_audio"
+        _set_job(job_id, stage="recording_audio", detail="Writing script and recording audio...")
+        export_dir = DATA / paper_id / "export"
+        from app.pipeline import build_paper
+        build_paper.build_playable_paper(paper_id, export_dir)
+
+        paper_json = export_dir / "paper.json"
+        title = paper_id
+        if paper_json.is_file():
+            try:
+                doc = json.loads(paper_json.read_text(encoding="utf-8"))
+                if isinstance(doc.get("title"), str) and doc["title"].strip():
+                    title = doc["title"].strip()
+            except (OSError, ValueError):
+                pass
+
+        base = f"/live/{paper_id}/"
+        _set_job(
+            job_id,
+            status="ready",
+            stage="ready",
+            detail="Paper is ready to play.",
+            base=base,
+            title=title,
+            result={"paper_id": paper_id, "base": base, "title": title},
+            error=None,
+        )
+    except (Exception, SystemExit) as e:
+        err_type = type(e).__name__
+        print(f"ingest {job_id} ({paper_id}) failed at {stage}: {err_type}", flush=True)
+        _set_job(
+            job_id,
+            status="error",
+            stage=stage,
+            detail="Processing failed. Please try again later.",
+            error=f"{stage}: {err_type}",
+        )
+    finally:
+        with jobs_lock:
+            if ACTIVE_PAPER_JOBS.get(paper_id) == job_id:
+                ACTIVE_PAPER_JOBS.pop(paper_id, None)
+
+
+def _job_public_view(job: dict) -> dict:
+    return {
+        "job_id": job["job_id"],
+        "paper_id": job["paper_id"],
+        "status": job["status"],
+        "stage": job["stage"],
+        "detail": job["detail"],
+        "base": job.get("base"),
+        "error": job.get("error"),
+    }
+
+
+def _record_guess(paper_id: str, claim_id: str, intended: str, guessed: str):
+    DATA.mkdir(parents=True, exist_ok=True)
+    record = {
+        "ts": int(time.time()),
+        "paper_id": paper_id,
+        "claim_id": claim_id,
+        "intended": intended,
+        "guessed": guessed,
+    }
+    line = json.dumps(record, ensure_ascii=False) + "\n"
+    with guess_file_lock:
+        with open(DATA / "guesses.jsonl", "a", encoding="utf-8") as f:
+            f.write(line)
+
+
+def _guesses_summary() -> dict:
+    matrix = {i: {g: 0 for g in GUESS_LEVELS} for i in GUESS_LEVELS}
+    total = 0
+    correct = 0
+    path = DATA / "guesses.jsonl"
+    if path.is_file():
+        with guess_file_lock:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            intended = rec.get("intended")
+            guessed = rec.get("guessed")
+            if intended in matrix and guessed in matrix[intended]:
+                matrix[intended][guessed] += 1
+                total += 1
+                if intended == guessed:
+                    correct += 1
+    return {
+        "total": total,
+        "too_early": total < 30,
+        "correct": correct,
+        "accuracy": round(correct / total, 4) if total else 0.0,
+        "matrix": matrix,
+    }
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kw):
-        super().__init__(*args, directory=WEB, **kw)
+        super().__init__(*args, directory=static_root(), **kw)
+
+    def end_headers(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        super().end_headers()
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def reply(self, code, data):
         out = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -64,45 +378,242 @@ class Handler(SimpleHTTPRequestHandler):
     def list_directory(self, path):
         self.send_error(404)
 
+    def _client_id(self) -> str:
+        return self.headers.get("X-Forwarded-For", self.client_address[0]).split(",")[0].strip()
+
+    def _serve_file(self, file_path: str):
+        size = os.path.getsize(file_path)
+        ctype = self.guess_type(file_path)
+        part = RANGE_RE.fullmatch(self.headers.get("Range", ""))
+        if part:
+            start = int(part.group(1))
+            end = min(int(part.group(2) or size - 1), size - 1)
+            if start > end or start >= size:
+                return self.send_error(416)
+            self.send_response(206)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.send_header("Content-Length", str(end - start + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            self.end_headers()
+            with open(file_path, "rb") as f:
+                f.seek(start)
+                self.wfile.write(f.read(end - start + 1))
+            return
+
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(size))
+        self.send_header("Accept-Ranges", "bytes")
+        self.end_headers()
+        with open(file_path, "rb") as f:
+            while True:
+                buf = f.read(65536)
+                if not buf:
+                    break
+                self.wfile.write(buf)
+
+    def _handle_live_get(self, route: str):
+        # /live/<paper_id>/<rest>
+        rel = route[len("/live/"):]
+        if "/" not in rel:
+            return self.send_error(404)
+        paper_id, rest = rel.split("/", 1)
+        if not PAPER_ID_RE.fullmatch(paper_id) or not rest:
+            return self.send_error(404)
+        export_root = (DATA / paper_id / "export").resolve()
+        if not export_root.is_dir():
+            return self.send_error(404)
+        target = (export_root / unquote(rest)).resolve()
+        if not target.is_relative_to(export_root) or not target.is_file():
+            return self.send_error(404)
+        return self._serve_file(str(target))
+
+    def _read_json_body(self, max_bytes: int):
+        if not self.headers.get("Content-Type", "").lower().startswith("application/json"):
+            self.reply(415, {"error": "Send JSON."})
+            return None
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self.reply(400, {"error": "I could not read that request."})
+            return None
+        if not 0 < length <= max_bytes:
+            self.reply(413, {"error": "That is too long."})
+            return None
+        try:
+            body = json.loads(self.rfile.read(length))
+        except ValueError:
+            self.reply(400, {"error": "I could not read that request."})
+            return None
+        if not isinstance(body, dict):
+            self.reply(400, {"error": "I could not read that request."})
+            return None
+        return body
+
+    def _handle_ingest(self):
+        body = self._read_json_body(MAX_INGEST_BODY)
+        if body is None:
+            return
+        arxiv_id = None
+        pdf_bytes = None
+        try:
+            if "arxiv" in body and body.get("arxiv"):
+                arxiv_id = parse_arxiv_id(body["arxiv"])
+                paper_id = f"arxiv_{arxiv_id.replace('.', '_')}"
+            elif "pdf_base64" in body and body.get("pdf_base64"):
+                filename = field(body, "filename", 200)
+                raw_b64 = body.get("pdf_base64")
+                if not isinstance(raw_b64, str) or not raw_b64.strip():
+                    raise ValueError("pdf_base64")
+                raw_b64 = raw_b64.strip()
+                if "," in raw_b64 and raw_b64.lower().startswith("data:"):
+                    raw_b64 = raw_b64.split(",", 1)[1]
+                pdf_bytes = base64.b64decode(raw_b64, validate=True)
+                if not pdf_bytes.startswith(b"%PDF-"):
+                    raise ValueError("pdf_magic")
+                paper_id = slugify_filename(filename, pdf_bytes)
+            else:
+                raise ValueError("missing_source")
+        except (ValueError, KeyError, TypeError):
+            return self.reply(400, {"error": "Provide a valid arXiv ID/URL or a PDF file."})
+
+        # Reuse finished export immediately without spending credits.
+        export_json = DATA / paper_id / "export" / "paper.json"
+        if export_json.is_file():
+            title = paper_id
+            try:
+                doc = json.loads(export_json.read_text(encoding="utf-8"))
+                if isinstance(doc.get("title"), str) and doc["title"].strip():
+                    title = doc["title"].strip()
+            except (OSError, ValueError):
+                pass
+            job_id = uuid.uuid4().hex[:12]
+            base = f"/live/{paper_id}/"
+            with jobs_lock:
+                JOBS[job_id] = {
+                    "job_id": job_id,
+                    "paper_id": paper_id,
+                    "status": "ready",
+                    "stage": "ready",
+                    "detail": "Paper is already ready to play.",
+                    "base": base,
+                    "title": title,
+                    "result": {"paper_id": paper_id, "base": base, "title": title},
+                    "error": None,
+                }
+            return self.reply(202, {"job_id": job_id, "paper_id": paper_id, "status": "ready"})
+
+        # Reuse an in-flight job for the same paper_id.
+        with jobs_lock:
+            existing_id = ACTIVE_PAPER_JOBS.get(paper_id)
+            if existing_id and existing_id in JOBS:
+                existing = JOBS[existing_id]
+                return self.reply(202, {
+                    "job_id": existing_id,
+                    "paper_id": paper_id,
+                    "status": existing["status"],
+                })
+
+        if not ingest_allowed(self._client_id()):
+            return self.reply(429, {"error": "The upload limit is reached for now. Try again later."})
+
+        job_id = uuid.uuid4().hex[:12]
+        with jobs_lock:
+            JOBS[job_id] = {
+                "job_id": job_id,
+                "paper_id": paper_id,
+                "status": "queued",
+                "stage": "queued",
+                "detail": "Queued for processing.",
+                "base": None,
+                "title": None,
+                "result": None,
+                "error": None,
+            }
+            ACTIVE_PAPER_JOBS[paper_id] = job_id
+
+        t = threading.Thread(
+            target=_run_ingest_job,
+            args=(job_id, paper_id, arxiv_id, pdf_bytes),
+            daemon=True,
+        )
+        t.start()
+        return self.reply(202, {"job_id": job_id, "paper_id": paper_id, "status": "queued"})
+
+    def _handle_guess(self):
+        body = self._read_json_body(MAX_GUESS_BODY)
+        if body is None:
+            return
+        try:
+            paper_id = field(body, "paper_id" if "paper_id" in body else "paperId", 80)
+            claim_key = "claim_id" if "claim_id" in body else ("piece_id" if "piece_id" in body else "claimId")
+            intended_key = "intended" if "intended" in body else ("actual" if "actual" in body else "intended_level")
+            guessed_key = "guessed" if "guessed" in body else ("guess" if "guess" in body else "guessed_level")
+            claim_id = field(body, claim_key, 40)
+            intended = field(body, intended_key, 20)
+            guessed = field(body, guessed_key, 20)
+            if (not PAPER_ID_RE.fullmatch(paper_id) or not CLAIM_ID_RE.fullmatch(claim_id)
+                    or intended not in GUESS_LEVELS or guessed not in GUESS_LEVELS):
+                raise ValueError("guess")
+        except (ValueError, KeyError, TypeError):
+            return self.reply(400, {"error": "Invalid guess payload."})
+
+        if not guess_allowed(self._client_id()):
+            return self.reply(429, {"error": "Too many guesses for now. Try again later."})
+
+        try:
+            _record_guess(paper_id, claim_id, intended, guessed)
+        except OSError as e:
+            print(f"/api/guess failed: {type(e).__name__}", flush=True)
+            return self.reply(500, {"error": "Could not save guess."})
+
+        return self.reply(200, {"ok": True, "correct": intended == guessed})
+
     def do_GET(self):
-        if self.path == "/api/health":
+        route = urlsplit(self.path).path
+        if route == "/api/health":
             return self.reply(200, {"ask": bool(env("SARVAM_API_KEY"))})
+        if route == "/api/papers":
+            return self.reply(200, {"papers": list_papers()})
+        if route == "/api/guesses/summary":
+            return self.reply(200, _guesses_summary())
+        if route.startswith("/api/jobs/"):
+            job_id = route[len("/api/jobs/"):].strip("/")
+            with jobs_lock:
+                job = JOBS.get(job_id)
+                view = _job_public_view(job) if job else None
+            if view is None:
+                return self.reply(404, {"error": "Job not found."})
+            return self.reply(200, view)
+        if route.startswith("/live/"):
+            return self._handle_live_get(route)
+
         # Phones ask for audio in pieces (Range), which the standard server does not do.
-        part = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
+        part = RANGE_RE.fullmatch(self.headers.get("Range", ""))
         path = self.translate_path(self.path)
         if not part or not os.path.isfile(path):
             return super().do_GET()
-        size = os.path.getsize(path)
-        start = int(part.group(1))
-        end = min(int(part.group(2) or size - 1), size - 1)
-        if start > end:
-            return self.send_error(416)
-        self.send_response(206)
-        self.send_header("Content-Type", self.guess_type(path))
-        self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
-        self.send_header("Content-Length", str(end - start + 1))
-        self.send_header("Accept-Ranges", "bytes")
-        self.end_headers()
-        with open(path, "rb") as f:
-            f.seek(start)
-            self.wfile.write(f.read(end - start + 1))
+        return self._serve_file(path)
 
     def do_POST(self):
-        if self.path not in ("/api/ask", "/api/grade", "/api/hear"):
+        route = urlsplit(self.path).path
+        if route == "/api/ingest":
+            return self._handle_ingest()
+        if route == "/api/guess":
+            return self._handle_guess()
+        if route not in ("/api/ask", "/api/grade", "/api/hear"):
             return self.reply(404, {"error": "Not found."})
-        # A JSON content type cannot be sent by another website's form.
-        if not self.headers.get("Content-Type", "").startswith("application/json"):
-            return self.reply(415, {"error": "Send JSON."})
+
+        body = self._read_json_body(MAX_BODY)
+        if body is None:
+            return
         try:
-            length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= MAX_BODY:
-                return self.reply(413, {"error": "That is too long."})
-            body = json.loads(self.rfile.read(length))
             calm = body.get("calm") is True
-            if self.path == "/api/ask":
+            if route == "/api/ask":
                 args = (field(body, "question", 300), field(body, "current", 800, False), calm)
                 work = lambda: doubt.ask(*args)
-            elif self.path == "/api/grade":
+            elif route == "/api/grade":
                 args = (field(body, "check", 250), field(body, "reply", 300), calm)
                 work = lambda: doubt.grade(*args)
             else:
@@ -113,13 +624,12 @@ class Handler(SimpleHTTPRequestHandler):
         except (ValueError, KeyError, AttributeError, TypeError):
             return self.reply(400, {"error": "I could not read that request."})
 
-        who = self.headers.get("X-Forwarded-For", self.client_address[0]).split(",")[0].strip()
-        if not allowed(who):
+        if not allowed(self._client_id()):
             return self.reply(429, {"error": "The question limit is reached for now. The paper still plays."})
         try:
             self.reply(200, work())
         except (Exception, SystemExit) as e:  # SystemExit: no key or no credits
-            print(f"{self.path} failed: {type(e).__name__}", flush=True)  # never the message
+            print(f"{route} failed: {type(e).__name__}", flush=True)  # never the message
             self.reply(502, {"error": "I could not get an answer just now. Try again later."})
 
 

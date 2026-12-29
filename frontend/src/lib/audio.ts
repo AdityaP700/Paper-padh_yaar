@@ -15,6 +15,14 @@ export type QuizData = {
   wrong: ClipRef;
 };
 
+export type CertaintyData = {
+  level: "pakka" | "lagta_hai" | "proof_kahan";
+  quote: string;
+  section: string;
+  prism_probabilities?: Record<string, number>;
+  needs_review?: boolean;
+};
+
 export type Piece = {
   id: string;
   section: string;
@@ -26,6 +34,7 @@ export type Piece = {
   again?: ClipRef;
   quiz?: QuizData;
   notes?: [string, number][];
+  certainty?: CertaintyData;
 };
 
 export type PaperData = {
@@ -43,6 +52,7 @@ export type PeaksData = {
 
 export type ProgressState = {
   i: number;
+  t?: number;
   score: Record<string, number>;
 };
 
@@ -50,6 +60,7 @@ export type PrefsState = {
   calm: boolean;
   lettersOn: boolean;
   speed: number;
+  audiobook?: boolean;
 };
 
 export const SPEEDS = [0.8, 1, 1.2, 1.5] as const;
@@ -90,17 +101,18 @@ export function formatTime(sec: number): string {
 }
 
 export function readProgress(paperId: string): ProgressState {
-  if (typeof window === "undefined") return { i: 0, score: {} };
+  if (typeof window === "undefined") return { i: 0, t: 0, score: {} };
   try {
     const raw = window.localStorage.getItem(`ppy:${paperId}`);
-    if (!raw) return { i: 0, score: {} };
+    if (!raw) return { i: 0, t: 0, score: {} };
     const parsed = JSON.parse(raw);
     return {
       i: typeof parsed.i === "number" ? parsed.i : 0,
+      t: typeof parsed.t === "number" && Number.isFinite(parsed.t) && parsed.t >= 0 ? parsed.t : 0,
       score: parsed.score && typeof parsed.score === "object" ? parsed.score : {},
     };
   } catch {
-    return { i: 0, score: {} };
+    return { i: 0, t: 0, score: {} };
   }
 }
 
@@ -114,18 +126,19 @@ export function writeProgress(paperId: string, state: ProgressState): void {
 }
 
 export function readPrefs(): PrefsState {
-  if (typeof window === "undefined") return { calm: false, lettersOn: true, speed: 1 };
+  if (typeof window === "undefined") return { calm: false, lettersOn: true, speed: 1, audiobook: true };
   try {
     const raw = window.localStorage.getItem("ppy:prefs");
-    if (!raw) return { calm: false, lettersOn: true, speed: 1 };
+    if (!raw) return { calm: false, lettersOn: true, speed: 1, audiobook: true };
     const parsed = JSON.parse(raw);
     return {
       calm: Boolean(parsed.calm),
       lettersOn: parsed.lettersOn !== false,
       speed: SPEEDS.includes(parsed.speed) ? parsed.speed : 1,
+      audiobook: parsed.audiobook !== false,
     };
   } catch {
-    return { calm: false, lettersOn: true, speed: 1 };
+    return { calm: false, lettersOn: true, speed: 1, audiobook: true };
   }
 }
 
@@ -138,12 +151,24 @@ export function writePrefs(prefs: PrefsState): void {
   }
 }
 
-export async function loadPaperBundle(mode: "story" | "full"): Promise<{
+export async function loadPaperBundle(
+  paperKey: string,
+  isLive?: boolean
+): Promise<{
   paper: PaperData;
   peaks: PeaksData;
   base: string;
 }> {
-  const base = mode === "full" ? "/full/" : "/story/";
+  let base: string;
+  if (isLive) {
+    base = `/live/${paperKey}/`;
+  } else if (paperKey === "story" || paperKey === "attention" || paperKey === "attention-story") {
+    base = "/story/";
+  } else if (paperKey === "full") {
+    base = "/full/";
+  } else {
+    base = `/papers/${paperKey}/`;
+  }
   const [paperRes, peaksRes] = await Promise.all([
     fetch(`${base}paper.json`),
     fetch(`${base}peaks.json`).catch(() => null),
