@@ -82,8 +82,11 @@ def _json_reply(prompt, context, field):
     """One model call, retried once if the reply is not usable or has a number not in the notes."""
     messages = [{"role": "system", "content": RULES}, {"role": "user", "content": prompt}]
     for attempt in range(2):
-        raw = sarvam.chat(messages, temperature=0.3, max_tokens=4000, reasoning_effort="low",
-                          cache_tag=f"doubt-{attempt}")
+        try:
+            raw = sarvam.chat(messages, temperature=0.3, max_tokens=8000,
+                              cache_tag=f"doubt-v2-{attempt}")
+        except RuntimeError:
+            continue
         match = re.search(r"\{.*\}", raw, re.S)
         try:
             data = json.loads(match.group(0))
