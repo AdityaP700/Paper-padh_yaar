@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { VoiceHoverProvider } from "@/components/VoiceHoverProvider";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -23,6 +24,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body className="bg-[#fdf9ef] text-[#09090b] antialiased selection:bg-[#ffe083] selection:text-[#09090b]">
         {children}
+        <VoiceHoverProvider />
       </body>
     </html>
   );

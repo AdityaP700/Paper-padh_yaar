@@ -1,12 +1,40 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Header } from "@/components/Header";
 import { RoughIcon, RoughIconName } from "@/components/RoughIcons";
 import { DrawnCta } from "@/components/SketchButton";
 import { playCardHover, playCardOpen, readSfxEnabled, writeSfxEnabled } from "@/lib/sound";
+
+const INGEST_STAGES = [
+  { key: "downloading", label: "Downloading PDF…" },
+  { key: "parsing", label: "Sarvam Document AI parsing…" },
+  { key: "chunking", label: "Chunking ideas…" },
+  { key: "certainty", label: "Sarvam Prism rating claims…" },
+  { key: "speaking", label: "Recording voice…" },
+] as const;
+
+function mapIngestStage(stage?: string, detail?: string): { label: string; stepIndex: number } {
+  const s = (stage || "").toLowerCase();
+  if (s.includes("download") || s.includes("fetch") || s.includes("queue")) {
+    return { label: detail || "Downloading PDF…", stepIndex: 0 };
+  }
+  if (s.includes("pars") || s.includes("doc")) {
+    return { label: detail || "Sarvam Document AI parsing…", stepIndex: 1 };
+  }
+  if (s.includes("chunk") || s.includes("script") || s.includes("idea")) {
+    return { label: detail || "Chunking ideas…", stepIndex: 2 };
+  }
+  if (s.includes("prism") || s.includes("certain") || s.includes("claim") || s.includes("rate")) {
+    return { label: detail || "Sarvam Prism rating claims…", stepIndex: 3 };
+  }
+  if (s.includes("speak") || s.includes("tts") || s.includes("audio") || s.includes("voice") || s.includes("record")) {
+    return { label: detail || "Recording voice…", stepIndex: 4 };
+  }
+  return { label: detail || "Downloading PDF…", stepIndex: 0 };
+}
 
 type DeckCard = {
   id: string;
@@ -123,9 +151,154 @@ export default function HomePage() {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [soundOn, setSoundOn] = useState(true);
 
+  // Instant Drop PDF / arXiv dropdown state
+  const [dropOpen, setDropOpen] = useState(false);
+  const [dropTab, setDropTab] = useState<"arxiv" | "pdf">("arxiv");
+  const [serverStatus, setServerStatus] = useState<"checking" | "online" | "offline">("checking");
+  const [arxivInput, setArxivInput] = useState("");
+  const [pdfFile, setPdfFile] = useState<{ name: string; size: number; base64: string } | null>(null);
+  const [ingesting, setIngesting] = useState(false);
+  const [stageLabel, setStageLabel] = useState("");
+  const [stageIdx, setStageIdx] = useState(0);
+  const [dropError, setDropError] = useState("");
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const stopPoll = useCallback(() => {
+    if (pollRef.current) {
+      clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
     setSoundOn(readSfxEnabled());
-  }, []);
+    return () => stopPoll();
+  }, [stopPoll]);
+
+  const toggleDrop = () => {
+    setDropOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setDropError("");
+        setServerStatus("checking");
+        fetch("/api/health", { cache: "no-store" })
+          .then((res) => setServerStatus(res.ok ? "online" : "offline"))
+          .catch(() => setServerStatus("offline"));
+      } else {
+        stopPoll();
+        setIngesting(false);
+      }
+      return next;
+    });
+  };
+
+  const handleHomeFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setDropError("");
+    const file = e.target.files?.[0];
+    if (!file) {
+      setPdfFile(null);
+      return;
+    }
+    if (!file.name.toLowerCase().endsWith(".pdf") && file.type !== "application/pdf") {
+      setDropError("Please pick a .pdf file.");
+      setPdfFile(null);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      const b64 = result.includes(",") ? result.split(",")[1] : result;
+      setPdfFile({ name: file.name, size: file.size, base64: b64 });
+    };
+    reader.onerror = () => {
+      setDropError("Could not read that PDF file.");
+      setPdfFile(null);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleHomeIngest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (ingesting || serverStatus !== "online") return;
+    setDropError("");
+
+    let payload: Record<string, string>;
+    if (dropTab === "arxiv") {
+      const trimmed = arxivInput.trim();
+      if (!trimmed) {
+        setDropError("Paste an arXiv ID or link (e.g. 2305.10601).");
+        return;
+      }
+      payload = { arxiv: trimmed };
+    } else {
+      if (!pdfFile) {
+        setDropError("Choose a local .pdf file first.");
+        return;
+      }
+      payload = { filename: pdfFile.name, pdf_base64: pdfFile.base64 };
+    }
+
+    setIngesting(true);
+    setStageLabel("Downloading PDF…");
+    setStageIdx(0);
+
+    try {
+      const res = await fetch("/api/ingest", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setIngesting(false);
+        setDropError(data.error || "Could not start paper ingestion.");
+        return;
+      }
+      const jobId = data.job_id || data.jobId || data.id;
+      const initialPaperId = data.paper_id || data.paperId || "";
+      if (data.status === "ready" && initialPaperId) {
+        router.push(`/read/?paper=${encodeURIComponent(initialPaperId)}&live=1`);
+        return;
+      }
+      if (!jobId) {
+        setIngesting(false);
+        setDropError("Server did not return a job ID.");
+        return;
+      }
+      stopPoll();
+      pollRef.current = setInterval(async () => {
+        try {
+          const pollRes = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, {
+            cache: "no-store",
+          });
+          if (!pollRes.ok) return;
+          const job = await pollRes.json();
+          const mapped = mapIngestStage(job.stage || job.status, job.detail || job.message);
+          setStageLabel(mapped.label);
+          setStageIdx(mapped.stepIndex);
+          if (job.status === "ready" || job.status === "done") {
+            stopPoll();
+            const targetId = job.paper_id || job.paperId || initialPaperId;
+            if (targetId) {
+              router.push(`/read/?paper=${encodeURIComponent(targetId)}&live=1`);
+            }
+          } else if (job.status === "error" || job.status === "failed") {
+            stopPoll();
+            setIngesting(false);
+            setDropError(job.error || "Could not process this paper.");
+          }
+        } catch {
+          // transient poll hiccup
+        }
+      }, 2000);
+    } catch {
+      setIngesting(false);
+      setServerStatus("offline");
+      setDropError(
+        "Live PDF upload runs when connected to the local Python server (python server.py)."
+      );
+    }
+  };
 
   const toggleSound = () => {
     setSoundOn((prev) => {
@@ -213,6 +386,7 @@ export default function HomePage() {
                 <button
                   key={card.id}
                   type="button"
+                  data-speak={`${card.title}. ${card.snippet} ${card.footerLeft}, ${card.footerRight}.`}
                   onMouseEnter={() => {
                     if (hoveredId !== card.id) {
                       setHoveredId(card.id);
@@ -289,12 +463,192 @@ export default function HomePage() {
             Listen to Attention Is All You Need, one idea at a time. Tap any line or say samjha nahi when something feels dense.
           </p>
 
-          <div className="mt-6">
+          <div className="mt-6" data-speak="Start with a paper, Attention Is All You Need">
             <DrawnCta
               label="Start with a paper"
               onClick={() => router.push("/read/")}
             />
           </div>
+
+          {/* Instant Drop PDF / arXiv dropdown + Quick-Pick Bar */}
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              aria-expanded={dropOpen}
+              data-speak="Drop a PDF or paste an arXiv link to turn any research paper into audio"
+              onClick={toggleDrop}
+              className={`px-3.5 py-1.5 rounded-full border-[1.5px] border-[#09090b] text-[12.5px] font-medium cursor-pointer transition-colors ${
+                dropOpen
+                  ? "bg-[#09090b] text-[#fdf9ef]"
+                  : "bg-[#ffe083] text-[#09090b] hover:bg-[#09090b] hover:text-[#fdf9ef]"
+              }`}
+            >
+              Drop PDF / arXiv {dropOpen ? "▴" : "▾"}
+            </button>
+            <Link
+              href="/read/?paper=lora"
+              data-speak="Open LoRA paper, ready to listen"
+              className="px-3.5 py-1.5 rounded-full border-[1.5px] border-[#09090b] bg-[#fdf9ef] hover:bg-[#a9d6ff] text-[12.5px] font-medium text-[#09090b] no-underline transition-colors"
+            >
+              LoRA
+            </Link>
+            <Link
+              href="/read/?paper=cot"
+              data-speak="Open Chain of Thought paper, ready to listen"
+              className="px-3.5 py-1.5 rounded-full border-[1.5px] border-[#09090b] bg-[#fdf9ef] hover:bg-[#ffb7d3] text-[12.5px] font-medium text-[#09090b] no-underline transition-colors"
+            >
+              Chain-of-Thought
+            </Link>
+            <Link
+              href="/paper/"
+              data-speak="Open 10-paper library and weekend drops"
+              className="px-3.5 py-1.5 rounded-full border-[1.5px] border-[#09090b] bg-[#fdf9ef] hover:bg-[#d5ee84] text-[12.5px] font-medium text-[#09090b] no-underline transition-colors"
+            >
+              10-Paper Library →
+            </Link>
+          </div>
+
+          {dropOpen && (
+            <div
+              role="region"
+              aria-label="Drop PDF or arXiv link"
+              className="mt-3.5 w-full max-w-[440px] rounded-[16px] border-[1.5px] border-[#09090b] bg-[#fdf9ef] p-4 text-left text-[#09090b]"
+              style={{ boxShadow: "0 8px 0 #09090b" }}
+            >
+              {serverStatus === "offline" ? (
+                <p className="m-0 text-[13px] leading-[1.55] text-[#09090b]">
+                  Live PDF upload runs when connected to the local Python server (
+                  <code className="font-mono text-[12px] px-1 py-0.5 rounded bg-white border border-[#09090b]/20">
+                    python server.py
+                  </code>
+                  ). Meanwhile try <strong>LoRA</strong>, <strong>Chain-of-Thought</strong>, or{" "}
+                  <strong>Attention</strong> above!
+                </p>
+              ) : ingesting ? (
+                <div role="status" aria-live="polite">
+                  <p className="m-0 text-[14px] font-semibold text-[#09090b]">
+                    {stageLabel || "Downloading PDF…"}
+                  </p>
+                  <ol className="list-none p-0 mt-3 mb-0 flex flex-col gap-2">
+                    {INGEST_STAGES.map((step, idx) => (
+                      <li
+                        key={step.key}
+                        className={`flex items-center gap-2 text-[12.5px] ${
+                          idx === stageIdx
+                            ? "text-[#09090b] font-semibold"
+                            : idx < stageIdx
+                            ? "text-[#09090b]/70"
+                            : "text-[#55555c]/60"
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            idx <= stageIdx
+                              ? "bg-[#09090b]"
+                              : "border-[1.5px] border-[#09090b]/35 bg-transparent"
+                          }`}
+                        />
+                        <span>{step.label}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              ) : (
+                <form onSubmit={handleHomeIngest}>
+                  <div
+                    role="tablist"
+                    aria-label="Paper source"
+                    className="grid grid-cols-2 gap-1.5 p-1 rounded-[10px] border-[1.5px] border-[#09090b]/25 bg-white"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={dropTab === "arxiv"}
+                      onClick={() => {
+                        setDropTab("arxiv");
+                        setDropError("");
+                      }}
+                      className={`py-1.5 px-2.5 rounded-[7px] text-[12px] font-medium border-0 cursor-pointer ${
+                        dropTab === "arxiv"
+                          ? "bg-[#09090b] text-[#fdf9ef]"
+                          : "bg-transparent text-[#55555c]"
+                      }`}
+                    >
+                      arXiv ID / link
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={dropTab === "pdf"}
+                      onClick={() => {
+                        setDropTab("pdf");
+                        setDropError("");
+                      }}
+                      className={`py-1.5 px-2.5 rounded-[7px] text-[12px] font-medium border-0 cursor-pointer ${
+                        dropTab === "pdf"
+                          ? "bg-[#09090b] text-[#fdf9ef]"
+                          : "bg-transparent text-[#55555c]"
+                      }`}
+                    >
+                      Upload PDF
+                    </button>
+                  </div>
+
+                  {dropTab === "arxiv" ? (
+                    <div className="mt-3 flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={arxivInput}
+                        onChange={(e) => setArxivInput(e.target.value)}
+                        placeholder="2305.10601 or arxiv.org/abs/..."
+                        aria-label="arXiv ID or link"
+                        autoFocus
+                        className="flex-1 min-w-0 px-3 py-2 rounded-[10px] border-[1.5px] border-[#09090b] bg-white text-[13px] text-[#09090b]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={serverStatus === "checking"}
+                        className="px-4 py-2 rounded-[10px] bg-[#09090b] text-[#fdf9ef] border-[1.5px] border-[#09090b] pp-serif text-[14px] cursor-pointer shrink-0 disabled:opacity-50"
+                      >
+                        {serverStatus === "checking" ? "…" : "Sunao"}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="mt-3 flex flex-col gap-2.5">
+                      <input
+                        type="file"
+                        accept="application/pdf,.pdf"
+                        aria-label="Upload PDF file"
+                        onChange={handleHomeFileChange}
+                        className="w-full px-3 py-2 rounded-[10px] border-[1.5px] border-[#09090b] bg-white text-[12.5px] text-[#09090b] cursor-pointer"
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11.5px] text-[#55555c] truncate">
+                          {pdfFile
+                            ? `${pdfFile.name} (${Math.max(1, Math.round(pdfFile.size / 1024))} KB)`
+                            : "Any research paper PDF"}
+                        </span>
+                        <button
+                          type="submit"
+                          disabled={serverStatus === "checking" || !pdfFile}
+                          className="px-4 py-1.5 rounded-[10px] bg-[#09090b] text-[#fdf9ef] border-[1.5px] border-[#09090b] pp-serif text-[14px] cursor-pointer shrink-0 disabled:opacity-50"
+                        >
+                          Sunao
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {dropError && (
+                    <p role="alert" className="mt-2.5 mb-0 text-[12.5px] text-[#991b1b]">
+                      {dropError}
+                    </p>
+                  )}
+                </form>
+              )}
+            </div>
+          )}
 
           <p className="mt-3 text-[12px] text-[#55555c]/80 m-0">
             No sign-up. It starts reading while you wait.
