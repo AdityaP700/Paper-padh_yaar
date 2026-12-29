@@ -197,3 +197,35 @@ export function playToggleTone(on: boolean, enabled = true): void {
     osc.stop(start + 0.15);
   });
 }
+
+const STEP_BEACON_FREQS = [330, 440, 523.25, 659.25] as const;
+
+/**
+ * Distinct warm harmonic earcon per Guided Tour zone so blind/low-vision users hear where they are:
+ * 0: Chapters (330 Hz E4), 1: Audiobook Player (440 Hz A4),
+ * 2: Pakka ya kachcha (523.25 Hz C5), 3: Doubt & 2-Host Podcast (659.25 Hz E5).
+ */
+export function playStepBeacon(stepIndex: number, enabled = true): void {
+  if (!enabled) return;
+  const ctx = getCtx();
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  const baseFreq = STEP_BEACON_FREQS[Math.max(0, Math.min(STEP_BEACON_FREQS.length - 1, stepIndex))];
+
+  // Warm fundamental + gentle soft 2x harmonic
+  [
+    { freq: baseFreq, peak: 0.042, dur: 0.28 },
+    { freq: baseFreq * 2, peak: 0.014, dur: 0.18 },
+  ].forEach(({ freq, peak, dur }) => {
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(freq, t);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(peak, t + 0.018);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + dur + 0.02);
+  });
+}

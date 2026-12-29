@@ -24,7 +24,7 @@ import {
   writePrefs,
   writeProgress,
 } from "@/lib/audio";
-import { playLineTap, playToggleTone, readSfxEnabled } from "@/lib/sound";
+import { playLineTap, playStepBeacon, playToggleTone, readSfxEnabled } from "@/lib/sound";
 
 const IDEA_ICONS: RoughIconName[] = ["ear", "wave", "book"];
 
@@ -69,6 +69,33 @@ const SHORTCUT_ITEMS: { keys: string; label: string }[] = [
   { keys: "C", label: "Calm mode" },
   { keys: "Esc", label: "Close" },
 ];
+
+const TOUR_STEPS = [
+  {
+    kicker: "STEP 1 OF 4 · CHAPTERS",
+    body: "Left card lists every idea with duration. Use ← / → to jump chapters.",
+    spoken:
+      "Step 1 of 4, Chapters. The left card lists every idea with its duration. Use Left or Right arrow to jump chapters.",
+  },
+  {
+    kicker: "STEP 2 OF 4 · AUDIOBOOK PLAYER",
+    body: "Press Space to play, [ / ] for ±10s, and Audiobook auto-plays the next chapter.",
+    spoken:
+      "Step 2 of 4, Audiobook Player. Press Space to play, left or right bracket for 10 second skip, and Audiobook mode auto-plays the next chapter.",
+  },
+  {
+    kicker: "STEP 3 OF 4 · PAKKA YA KACHCHA?",
+    body: "Press 1, 2, or 3 to guess if the paper measured it or only suspected it.",
+    spoken:
+      "Step 3 of 4, Pakka ya kachcha. Press 1, 2, or 3 to guess if the paper measured it or only suspected it.",
+  },
+  {
+    kicker: "STEP 4 OF 4 · DOUBT & 2-HOST PODCAST",
+    body: "Press A to ask a doubt or open 2-Host Podcast for Aparna & Shubh in 6 Indian languages.",
+    spoken:
+      "Step 4 of 4, Doubt and 2-Host Podcast. Press A to ask a doubt or open 2-Host Podcast for Aparna and Shubh in 6 Indian languages.",
+  },
+] as const;
 
 const CERTAINTY_OPTIONS: {
   value: CertaintyLevel;
@@ -129,19 +156,19 @@ function ReaderPageInner() {
   const [tapOpen, setTapOpen] = useState(initialTap);
   const [washedClauseIdx, setWashedClauseIdx] = useState<number | null>(initialTap ? 0 : null);
 
-  // Ask a Doubt, 2-Host Podcast, Toast & Keyboard Shortcuts drawer state
-  const [doubtOpen, setDoubtOpen] = useState(false);
+  // Slide-over drawer (Ask a Doubt / 2-Host Podcast), Guided Tour, Toast & Shortcuts state
+  const [drawerMode, setDrawerMode] = useState<"doubt" | "podcast" | null>(null);
   const [doubtInput, setDoubtInput] = useState("");
   const [doubtLoading, setDoubtLoading] = useState(false);
   const [doubtReply, setDoubtReply] = useState<{ text: string; audioUrl?: string } | null>(null);
   const [doubtError, setDoubtError] = useState("");
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [tourStep, setTourStep] = useState<number | null>(null);
   const [toastMsg, setToastMsg] = useState("");
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const doubtAudioRef = useRef<HTMLAudioElement | null>(null);
 
   // 2-Host Chai-Pe-Charcha Podcast state
-  const [podcastOpen, setPodcastOpen] = useState(false);
   const [podcastLang, setPodcastLang] = useState<string>("en-IN");
   const [podcastLoading, setPodcastLoading] = useState(false);
   const [podcastTurns, setPodcastTurns] = useState<PodcastTurn[]>([]);
@@ -234,6 +261,13 @@ function ReaderPageInner() {
     setSpeed(prefs.speed);
     setAudiobook(prefs.audiobook !== false);
     setCertaintyGuesses({});
+    try {
+      if (typeof window !== "undefined" && !window.localStorage.getItem("ppy:tour_done")) {
+        setTourStep(0);
+      }
+    } catch {
+      // ignore storage errors
+    }
 
     let alive = true;
     loadPaperBundle(paperKey, isLive)
@@ -1049,6 +1083,67 @@ function ReaderPageInner() {
     });
   }, []);
 
+  const closeTour = useCallback(() => {
+    setTourStep(null);
+    try {
+      window.localStorage.setItem("ppy:tour_done", "1");
+    } catch {
+      // ignore storage errors
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  const startTour = useCallback(() => {
+    setShortcutsOpen(false);
+    setDrawerMode(null);
+    setTourStep(0);
+    playStepBeacon(0, !calmRef.current && readSfxEnabled());
+  }, []);
+
+  const advanceTour = useCallback(() => {
+    setTourStep((cur) => {
+      if (cur === null) return null;
+      const next = cur + 1;
+      if (next >= TOUR_STEPS.length) {
+        try {
+          window.localStorage.setItem("ppy:tour_done", "1");
+        } catch {
+          // ignore
+        }
+        return null;
+      }
+      playStepBeacon(next, !calmRef.current && readSfxEnabled());
+      return next;
+    });
+  }, []);
+
+  const speakTourStep = useCallback(
+    (stepIndex: number) => {
+      const step = TOUR_STEPS[stepIndex];
+      if (!step) return;
+      playStepBeacon(stepIndex, !calmRef.current && readSfxEnabled());
+      announce(step.spoken);
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        try {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(step.spoken);
+          utter.rate = 1.02;
+          utter.volume = calmRef.current ? 0.7 : 1.0;
+          window.speechSynthesis.speak(utter);
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [announce]
+  );
+
   const submitDoubt = useCallback(
     async (rawQuestion: string) => {
       const q = rawQuestion.trim().slice(0, 300);
@@ -1069,19 +1164,23 @@ function ReaderPageInner() {
       setDoubtReply(null);
 
       try {
+        const contextStr = `${paper?.title || ""} — ${currentPiece?.section || ""}: ${
+          currentPiece?.text || ""
+        }`.slice(0, 800);
         const res = await fetch("/api/ask", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             question: q,
-            current: (currentPiece?.text || "").slice(0, 800),
+            current: contextStr,
             calm: calmRef.current,
           }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           setDoubtError(
-            data.error || "Could not get an answer right now. Try again in a moment."
+            (typeof data.error === "string" && data.error.trim()) ||
+              `Server error (${res.status}). Try again shortly.`
           );
           return;
         }
@@ -1111,7 +1210,7 @@ function ReaderPageInner() {
         setDoubtLoading(false);
       }
     },
-    [doubtLoading, currentPiece, announce, playDoubtAudio]
+    [doubtLoading, paper, currentPiece, announce, playDoubtAudio]
   );
 
   // Keyboard map: ArrowLeft/ArrowRight + full web/index.html parity + 1/2/3 Pakka ya kachcha + A doubt + ? shortcuts
@@ -1127,19 +1226,19 @@ function ReaderPageInner() {
           setShortcutsOpen(false);
           return;
         }
-        if (podcastOpen) {
+        if (drawerMode !== null) {
           e.preventDefault();
-          setPodcastOpen(false);
-          return;
-        }
-        if (doubtOpen) {
-          e.preventDefault();
-          setDoubtOpen(false);
+          setDrawerMode(null);
           return;
         }
         if (tapOpen) {
           e.preventDefault();
           setTapOpen(false);
+          return;
+        }
+        if (tourStep !== null) {
+          e.preventDefault();
+          closeTour();
           return;
         }
       }
@@ -1192,8 +1291,7 @@ function ReaderPageInner() {
       else if (k === "a") {
         e.preventDefault();
         setShortcutsOpen(false);
-        setPodcastOpen(false);
-        setDoubtOpen((prev) => !prev);
+        setDrawerMode((prev) => (prev === "doubt" ? null : "doubt"));
       }
       else if (k === "g") { e.preventDefault(); handleAudioGuide(); }
       else if (k === "r") { e.preventDefault(); goTo(idx, true, { pushHistory: false }); }
@@ -1214,7 +1312,7 @@ function ReaderPageInner() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
-    lettersOn, quizOpen, currentPiece, certaintyGuesses, idx, paperParam, legacyMode, isLive, router, tapOpen, doubtOpen, podcastOpen, shortcutsOpen,
+    lettersOn, quizOpen, currentPiece, certaintyGuesses, idx, paperParam, legacyMode, isLive, router, tapOpen, drawerMode, shortcutsOpen, tourStep, closeTour,
     handleBack, handleForward, handlePlayPause, handleSeekBy, handleAnswer, handleCertaintyGuess, goTo, handleNextHard, handleAudioGuide, toggleCalm, announce,
   ]);
 
@@ -1409,7 +1507,12 @@ function ReaderPageInner() {
 
       <main className="pp-reader-grid flex-1">
         {/* Left: Lime paper card 330x430 with ALL ideas scrollable, scrollbar hidden */}
-        <aside className="pp-card pp-reader-card pp-card-in" aria-label="Paper outline">
+        <aside
+          className={`pp-card pp-reader-card pp-card-in ${
+            tourStep === 0 ? "ring-2 ring-[#09090b] ring-offset-4 ring-offset-[#fdf9ef] rounded-[18px]" : ""
+          }`}
+          aria-label="Paper outline"
+        >
           <div className="shrink-0">
             <p className="pp-meta m-0">{paperMeta}</p>
             <h2 className="pp-serif text-[25px] leading-[1.08] text-[#09090b] mt-2 mb-0">
@@ -1626,7 +1729,13 @@ function ReaderPageInner() {
               )}
 
               {/* ALWAYS-MOUNTED Waveform pill — never lost or reset when closing Line Tap */}
-              <div id="audio-player" tabIndex={-1} className="pp-wave-pill mt-6">
+              <div
+                id="audio-player"
+                tabIndex={-1}
+                className={`pp-wave-pill mt-6 ${
+                  tourStep === 1 ? "ring-2 ring-[#09090b] ring-offset-4 ring-offset-[#fdf9ef] rounded-[18px]" : ""
+                }`}
+              >
                 <div className="inline-flex items-center gap-1 shrink-0">
                   <button
                     type="button"
@@ -1725,7 +1834,9 @@ function ReaderPageInner() {
               {/* Interactive Pakka ya kachcha? card when certainty metadata is present */}
               {currentPiece.certainty && (
                 <div
-                  className="mt-5 p-4 rounded-[16px] border-[1.5px] border-[#09090b] bg-white max-w-[56ch]"
+                  className={`mt-5 p-4 rounded-[16px] border-[1.5px] border-[#09090b] bg-white max-w-[56ch] ${
+                    tourStep === 2 ? "ring-2 ring-[#09090b] ring-offset-4 ring-offset-[#fdf9ef] rounded-[18px]" : ""
+                  }`}
                   aria-label="Pakka ya kachcha claim check"
                 >
                   <div className="flex items-baseline justify-between gap-2">
@@ -1839,8 +1950,14 @@ function ReaderPageInner() {
                 </div>
               )}
 
-              {/* Buttons: Aage badho (solid ink) + Samjha nahi (outlined) + Ask a doubt (outlined) */}
-              <div className="mt-6 flex flex-wrap items-center gap-3">
+              {/* Buttons: Aage badho (solid ink) + Samjha nahi + Ask a doubt + 2-Host Podcast */}
+              <div
+                className={`mt-6 flex flex-wrap items-center gap-3 ${
+                  tourStep === 3
+                    ? "ring-2 ring-[#09090b] ring-offset-4 ring-offset-[#fdf9ef] rounded-[18px] p-2 -mx-2"
+                    : ""
+                }`}
+              >
                 <button
                   type="button"
                   onClick={handleForward}
@@ -1860,11 +1977,10 @@ function ReaderPageInner() {
                 </button>
                 <button
                   type="button"
-                  aria-expanded={doubtOpen}
+                  aria-expanded={drawerMode === "doubt"}
                   onClick={() => {
                     setShortcutsOpen(false);
-                    setPodcastOpen(false);
-                    setDoubtOpen((v) => !v);
+                    setDrawerMode((prev) => (prev === "doubt" ? null : "doubt"));
                   }}
                   className="px-5 py-2.5 rounded-[10px] bg-transparent text-[#09090b] pp-serif text-[16px] border-[1.5px] border-[#09090b] cursor-pointer"
                 >
@@ -1872,50 +1988,187 @@ function ReaderPageInner() {
                 </button>
                 <button
                   type="button"
-                  aria-expanded={podcastOpen}
+                  aria-expanded={drawerMode === "podcast"}
                   onClick={() => {
                     setShortcutsOpen(false);
-                    setDoubtOpen(false);
-                    setPodcastOpen((v) => !v);
+                    setDrawerMode((prev) => (prev === "podcast" ? null : "podcast"));
                   }}
                   className="px-5 py-2.5 rounded-[10px] bg-transparent text-[#09090b] pp-serif text-[16px] border-[1.5px] border-[#09090b] cursor-pointer"
                 >
                   2-Host Podcast
                 </button>
-                <span className="hidden sm:inline text-[12px] text-[#55555c]/80 ml-1">
-                  ya kisi bhi line pe tap karo
-                </span>
               </div>
 
-              {/* NotebookLM-style 2-Host Chai-Pe-Charcha Podcast slide-up drawer */}
-              {podcastOpen && (
-                <div
-                  role="region"
-                  aria-label="2-Host Chai-Pe-Charcha Podcast"
-                  className="mt-5 p-4 rounded-[16px] border-[1.5px] border-[#09090b] bg-[#fdf9ef] max-w-[56ch]"
-                  style={{ boxShadow: "0 6px 0 #09090b" }}
+              <p role="status" aria-live="polite" className="sr-only">
+                {statusMsg}
+              </p>
+            </>
+          )}
+        </section>
+      </main>
+
+      {/* Right Slide-Over Drawer (Bottom Sheet on mobile) for Ask a Doubt & 2-Host Podcast */}
+      {drawerMode !== null && (
+        <>
+          <div
+            className="fixed inset-0 z-40 bg-[#09090b]/25"
+            onClick={() => setDrawerMode(null)}
+            aria-hidden="true"
+          />
+          <aside
+            role="dialog"
+            aria-modal="true"
+            aria-label={drawerMode === "doubt" ? "Ask a doubt" : "2-Host Chai-Pe-Charcha Podcast"}
+            className="fixed inset-y-0 right-0 z-50 w-full max-w-[440px] bg-[#fdf9ef] border-l-[1.5px] border-[#09090b] shadow-[-12px_0_32px_rgba(9,9,11,.14)] flex flex-col max-sm:inset-x-0 max-sm:top-auto max-sm:bottom-0 max-sm:h-[82vh] max-sm:max-w-none max-sm:rounded-t-[20px] max-sm:border-l-0 max-sm:border-t-[1.5px]"
+          >
+            {/* Mobile drag handle */}
+            <div className="sm:hidden w-10 h-1 rounded-full bg-[#09090b]/20 mx-auto mt-2.5 shrink-0" />
+
+            {/* Slide-over header with 2-tab pill switcher */}
+            <div className="px-5 pt-4 pb-3.5 border-b border-[#09090b]/15 flex items-center justify-between gap-3 shrink-0">
+              <div
+                role="tablist"
+                aria-label="Study companion mode"
+                className="inline-flex items-center p-1 rounded-full border-[1.5px] border-[#09090b] bg-white"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={drawerMode === "doubt"}
+                  onClick={() => setDrawerMode("doubt")}
+                  className={`px-3.5 py-1 rounded-full text-[12px] font-medium border-0 cursor-pointer transition-colors ${
+                    drawerMode === "doubt"
+                      ? "bg-[#09090b] text-[#fdf9ef]"
+                      : "bg-transparent text-[#09090b] hover:bg-[#09090b]/8"
+                  }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <p className="pp-meta m-0">CHAI-PE-CHARCHA · 2-HOST PODCAST</p>
-                      <p className="mt-1 mb-0 text-[13px] text-[#55555c]">
-                        Aparna &amp; Shubh discuss this idea — powered by Sarvam
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setPodcastOpen(false)}
-                      aria-label="Close 2-host podcast"
-                      className="bg-transparent border-0 p-1 text-[#55555c] hover:text-[#09090b] cursor-pointer text-[16px] leading-none"
-                    >
-                      ×
-                    </button>
+                  Ask a doubt
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={drawerMode === "podcast"}
+                  onClick={() => setDrawerMode("podcast")}
+                  className={`px-3.5 py-1 rounded-full text-[12px] font-medium border-0 cursor-pointer transition-colors ${
+                    drawerMode === "podcast"
+                      ? "bg-[#09090b] text-[#fdf9ef]"
+                      : "bg-transparent text-[#09090b] hover:bg-[#09090b]/8"
+                  }`}
+                >
+                  2-Host Podcast
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDrawerMode(null)}
+                aria-label="Close panel"
+                className="w-8 h-8 rounded-full border-[1.5px] border-[#09090b]/30 bg-transparent text-[#09090b] hover:border-[#09090b] cursor-pointer inline-flex items-center justify-center text-[18px] leading-none shrink-0"
+              >
+                ×
+              </button>
+            </div>
+
+            {/* Scrollable slide-over content */}
+            <div className="flex-1 overflow-y-auto p-5">
+              {drawerMode === "doubt" ? (
+                <div>
+                  <p className="pp-meta m-0">ASK A DOUBT · KEY A</p>
+                  <h2 className="pp-serif text-[22px] leading-[1.15] text-[#09090b] mt-1 mb-0">
+                    {currentPiece?.section || paperTitle}
+                  </h2>
+                  <p className="mt-1.5 mb-0 text-[13px] text-[#55555c]">
+                    Grounded strictly in this paper&apos;s notes — no hallucinated numbers.
+                  </p>
+
+                  <div className="mt-3.5 flex flex-wrap gap-2">
+                    {DOUBT_CHIPS.map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        disabled={doubtLoading}
+                        onClick={() => {
+                          setDoubtInput(chip);
+                          submitDoubt(chip);
+                        }}
+                        className="px-3 py-1 rounded-full border-[1.5px] border-[#09090b] bg-white hover:bg-[#d5ee84] text-[12px] font-medium text-[#09090b] cursor-pointer transition-colors disabled:opacity-50"
+                      >
+                        {chip}
+                      </button>
+                    ))}
                   </div>
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      submitDoubt(doubtInput);
+                    }}
+                    className="mt-4 flex items-center gap-2"
+                  >
+                    <input
+                      type="text"
+                      value={doubtInput}
+                      onChange={(e) => setDoubtInput(e.target.value)}
+                      placeholder="Is chapter ke baare mein koi bhi sawaal pucho…"
+                      aria-label="Type your doubt"
+                      maxLength={300}
+                      autoFocus
+                      className="flex-1 min-w-0 px-3.5 py-2 rounded-[10px] border-[1.5px] border-[#09090b] bg-white text-[13px] text-[#09090b] placeholder:text-[#55555c]/70"
+                    />
+                    <button
+                      type="submit"
+                      disabled={doubtLoading || !doubtInput.trim()}
+                      className="px-4 py-2 rounded-[10px] bg-[#09090b] text-[#fdf9ef] border-[1.5px] border-[#09090b] pp-serif text-[14px] cursor-pointer shrink-0 disabled:opacity-45"
+                    >
+                      {doubtLoading ? "Soch raha…" : "Pucho"}
+                    </button>
+                  </form>
+
+                  {doubtError && (
+                    <p
+                      role="status"
+                      className="mt-4 p-3 rounded-[12px] border-[1.5px] border-[#09090b]/30 bg-white text-[13px] text-[#09090b] m-0"
+                    >
+                      {doubtError}
+                    </p>
+                  )}
+
+                  {doubtReply && (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className="mt-4 p-4 rounded-[14px] border-[1.5px] border-[#09090b] bg-white"
+                    >
+                      <p className="text-[14px] leading-[1.6] text-[#09090b] m-0">
+                        {doubtReply.text}
+                      </p>
+                      {doubtReply.audioUrl && (
+                        <div className="mt-3 flex items-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => playDoubtAudio(doubtReply.audioUrl!)}
+                            className="px-3 py-1 rounded-[8px] border-[1.5px] border-[#09090b] bg-[#fdf9ef] hover:bg-[#d5ee84] text-[12px] font-medium text-[#09090b] cursor-pointer"
+                          >
+                            Replay voice
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div>
+                  <p className="pp-meta m-0">CHAI-PE-CHARCHA · 2-HOST PODCAST</p>
+                  <h2 className="pp-serif text-[22px] leading-[1.15] text-[#09090b] mt-1 mb-0">
+                    Aparna &amp; Shubh
+                  </h2>
+                  <p className="mt-1.5 mb-0 text-[13px] text-[#55555c]">
+                    Aparna &amp; Shubh discuss this idea — powered by Sarvam
+                  </p>
 
                   <div
                     role="group"
                     aria-label="Podcast language"
-                    className="mt-3 flex flex-wrap gap-1.5"
+                    className="mt-3.5 flex flex-wrap gap-1.5"
                   >
                     {PODCAST_LANGS.map((lang) => {
                       const active = podcastLang === lang.code;
@@ -1938,14 +2191,16 @@ function ReaderPageInner() {
                     })}
                   </div>
 
-                  <div className="mt-3.5 flex flex-wrap items-center gap-2.5">
+                  <div className="mt-4 flex flex-wrap items-center gap-2.5">
                     <button
                       type="button"
                       disabled={podcastLoading}
                       onClick={generatePodcast}
                       className="px-4 py-2 rounded-[10px] bg-[#09090b] text-[#fdf9ef] border-[1.5px] border-[#09090b] pp-serif text-[14px] cursor-pointer disabled:opacity-55"
                     >
-                      {podcastLoading ? "Writing banter & recording Aparna + Shubh…" : "Generate 2-host audio"}
+                      {podcastLoading
+                        ? "Writing banter & recording Aparna + Shubh…"
+                        : "Generate 2-host audio"}
                     </button>
 
                     {podcastAudioUrl && (
@@ -1969,7 +2224,10 @@ function ReaderPageInner() {
                   </div>
 
                   {podcastError && (
-                    <p role="status" className="mt-3 mb-0 text-[13px] text-[#55555c]">
+                    <p
+                      role="status"
+                      className="mt-4 p-3 rounded-[12px] border-[1.5px] border-[#09090b]/30 bg-white text-[13px] text-[#09090b] m-0"
+                    >
                       {podcastError}
                     </p>
                   )}
@@ -1995,108 +2253,10 @@ function ReaderPageInner() {
                   )}
                 </div>
               )}
-
-              {/* Ask a Doubt slide-up cream-and-ink card */}
-              {doubtOpen && (
-                <div
-                  role="region"
-                  aria-label="Ask a doubt"
-                  className="mt-5 p-4 rounded-[16px] border-[1.5px] border-[#09090b] bg-[#fdf9ef] max-w-[56ch]"
-                  style={{ boxShadow: "0 6px 0 #09090b" }}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="pp-meta m-0">ASK A DOUBT · KEY A</p>
-                    <button
-                      type="button"
-                      onClick={() => setDoubtOpen(false)}
-                      aria-label="Close ask a doubt"
-                      className="bg-transparent border-0 p-1 text-[#55555c] hover:text-[#09090b] cursor-pointer text-[16px] leading-none"
-                    >
-                      ×
-                    </button>
-                  </div>
-
-                  <div className="mt-2.5 flex flex-wrap gap-2">
-                    {DOUBT_CHIPS.map((chip) => (
-                      <button
-                        key={chip}
-                        type="button"
-                        disabled={doubtLoading}
-                        onClick={() => {
-                          setDoubtInput(chip);
-                          submitDoubt(chip);
-                        }}
-                        className="px-3 py-1 rounded-full border-[1.5px] border-[#09090b] bg-white hover:bg-[#d5ee84] text-[12px] font-medium text-[#09090b] cursor-pointer transition-colors disabled:opacity-50"
-                      >
-                        {chip}
-                      </button>
-                    ))}
-                  </div>
-
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      submitDoubt(doubtInput);
-                    }}
-                    className="mt-3 flex items-center gap-2"
-                  >
-                    <input
-                      type="text"
-                      value={doubtInput}
-                      onChange={(e) => setDoubtInput(e.target.value)}
-                      placeholder="Is chapter ke baare mein koi bhi sawaal pucho…"
-                      aria-label="Type your doubt"
-                      maxLength={300}
-                      autoFocus
-                      className="flex-1 min-w-0 px-3.5 py-2 rounded-[10px] border-[1.5px] border-[#09090b] bg-white text-[13px] text-[#09090b] placeholder:text-[#55555c]/70"
-                    />
-                    <button
-                      type="submit"
-                      disabled={doubtLoading || !doubtInput.trim()}
-                      className="px-4 py-2 rounded-[10px] bg-[#09090b] text-[#fdf9ef] border-[1.5px] border-[#09090b] pp-serif text-[14px] cursor-pointer shrink-0 disabled:opacity-45"
-                    >
-                      {doubtLoading ? "Soch raha…" : "Pucho"}
-                    </button>
-                  </form>
-
-                  {doubtError && (
-                    <p role="status" className="mt-3 mb-0 text-[13px] text-[#55555c]">
-                      {doubtError}
-                    </p>
-                  )}
-
-                  {doubtReply && (
-                    <div
-                      role="status"
-                      aria-live="polite"
-                      className="mt-3.5 pt-3.5 border-t border-[#09090b]/15"
-                    >
-                      <p className="text-[14px] leading-[1.6] text-[#09090b] m-0">
-                        {doubtReply.text}
-                      </p>
-                      {doubtReply.audioUrl && (
-                        <div className="mt-2.5 flex items-center gap-3">
-                          <button
-                            type="button"
-                            onClick={() => playDoubtAudio(doubtReply.audioUrl!)}
-                            className="px-3 py-1 rounded-[8px] border-[1.5px] border-[#09090b] bg-white hover:bg-[#d5ee84] text-[12px] font-medium text-[#09090b] cursor-pointer"
-                          >
-                            Replay voice
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <p role="status" aria-live="polite" className="sr-only">
-                {statusMsg}
-              </p>
-            </>
-          )}
-        </section>
-      </main>
+            </div>
+          </aside>
+        </>
+      )}
 
       {/* Tactile Keyboard Shortcuts Cheat-Sheet overlay (? key) */}
       {shortcutsOpen && (
@@ -2146,6 +2306,59 @@ function ReaderPageInner() {
                 </li>
               ))}
             </ul>
+
+            <div className="mt-4 pt-3.5 border-t border-[#09090b]/12 flex items-center justify-between gap-3">
+              <span className="text-[12px] text-[#55555c]">Want a 4-step audio walkthrough?</span>
+              <button
+                type="button"
+                onClick={startTour}
+                className="px-3.5 py-1.5 rounded-[8px] border-[1.5px] border-[#09090b] bg-[#ffe083] text-[#09090b] text-[12px] font-semibold cursor-pointer"
+              >
+                Replay Tour
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* First-Time 4-Step Guided Tour floating butter card */}
+      {tourStep !== null && TOUR_STEPS[tourStep] && (
+        <div
+          role="dialog"
+          aria-label="Guided tour"
+          className="fixed bottom-5 right-5 z-40 w-[min(360px,calc(100vw-2rem))] rounded-[16px] border-[1.5px] border-[#09090b] bg-[#ffe083] p-4 text-[#09090b]"
+          style={{ boxShadow: "0 8px 0 #09090b" }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="m-0 text-[10px] uppercase tracking-[0.11em] font-semibold text-[#09090b]/80">
+              {TOUR_STEPS[tourStep].kicker}
+            </p>
+            <button
+              type="button"
+              onClick={closeTour}
+              className="bg-transparent border-0 p-0 text-[12px] text-[#09090b]/70 hover:text-[#09090b] cursor-pointer underline"
+            >
+              Skip
+            </button>
+          </div>
+          <p className="mt-2 mb-0 text-[13px] leading-[1.5] text-[#09090b]">
+            {TOUR_STEPS[tourStep].body}
+          </p>
+          <div className="mt-3.5 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => speakTourStep(tourStep)}
+              className="px-3 py-1.5 rounded-[8px] border-[1.5px] border-[#09090b] bg-[#fdf9ef] hover:bg-white text-[12px] font-medium text-[#09090b] cursor-pointer"
+            >
+              Hear step
+            </button>
+            <button
+              type="button"
+              onClick={advanceTour}
+              className="px-4 py-1.5 rounded-[8px] border-[1.5px] border-[#09090b] bg-[#09090b] text-[#fdf9ef] text-[12px] font-semibold cursor-pointer"
+            >
+              {tourStep < TOUR_STEPS.length - 1 ? "Next →" : "Got it"}
+            </button>
           </div>
         </div>
       )}
@@ -2155,7 +2368,9 @@ function ReaderPageInner() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-5 right-5 z-40 max-w-[360px] px-4 py-2 rounded-full bg-[#09090b] text-[#fdf9ef] border-[1.5px] border-[#09090b] text-[12px] font-medium"
+          className={`fixed right-5 z-40 max-w-[360px] px-4 py-2 rounded-full bg-[#09090b] text-[#fdf9ef] border-[1.5px] border-[#09090b] text-[12px] font-medium ${
+            tourStep !== null ? "bottom-44" : "bottom-5"
+          }`}
           style={{ boxShadow: "0 6px 16px rgba(9, 9, 11, 0.18)" }}
         >
           {toastMsg}
