@@ -3,6 +3,7 @@
 Newest first. One line per change: date, who (Antigravity, Claude Code or person), what, why.
 
 ## 2026-12-29
+- Antigravity: added live Weekend Paper Drop (`GET /api/trending` in `server.py` syncing HuggingFace Daily Papers with 6h disk cache + curated fallback) and butter-and-ink "Weekend Drop · You should check this out" card in `/paper/` (`Listen now` / 1-click `Generate 5-min audio`, `Next pick`, `Sync latest`, `Saved for weekend`), plus Library search/filter pills, Reader Ask-a-Doubt (`A`) drawer, `?` Keyboard Shortcuts sheet, and updated `README.md`.
 - Antigravity: built end-to-end live paper ingestion (`app/pipeline/build_paper.py` + `server.py` `/api/ingest`, `/api/jobs/<id>`, `/api/papers`, `/live/<id>/`, `/api/guess`, `/api/guesses/summary`), generated full Sarvam Document AI + 105B + Prism + expressive TTS audio bundles for LoRA (`2106.09685`, 6 claims / 12 MP3s) and Chain-of-Thought (`2201.11903`, 6 claims / 12 MP3s) into `frontend/public/papers/`, expanded Library to 10 iconic papers with 1-click live arXiv generation + PDF upload modal + Continue Listening bar, and added KukuFM/PocketFM-style Audiobook Mode (`Audiobook` continuous chapter autoplay, `-10s`/`+10s`, Sleep Timer, chapter durations, exact playhead resume, `"Pakka ya kachcha?"` guess flow) while keeping the cream paper-pile UI intact.
 
 ## 2026-12-26

@@ -257,6 +257,72 @@ type ApiPaperItem = {
   live?: boolean;
 };
 
+type TrendingPick = {
+  arxiv_id: string;
+  title: string;
+  hook: string;
+  tag: string;
+  paper_key?: string;
+  upvotes?: number;
+};
+
+const FALLBACK_TRENDING_PICKS: TrendingPick[] = [
+  {
+    arxiv_id: "2106.09685",
+    title: "LoRA: Low-Rank Adaptation of Large Language Models",
+    hook: "Poora model retrain mat karo — sirf chhote low-rank deltas seekho aur GPU memory bachaao.",
+    tag: "Weekend Pick · Ready",
+    paper_key: "lora",
+  },
+  {
+    arxiv_id: "2201.11903",
+    title: "Chain-of-Thought Prompting Elicits Reasoning in LLMs",
+    hook: "Seedha answer mat maango — model ko pehle steps likhne do, math aur logic dono jump kar jaate hain.",
+    tag: "Weekend Pick · Ready",
+    paper_key: "cot",
+  },
+  {
+    arxiv_id: "1706.03762",
+    title: "Attention Is All You Need",
+    hook: "Recurrence hata ke pure attention laaya — aur poori modern AI ki neev rakh di.",
+    tag: "All-Time Classic · Ready",
+    paper_key: "story",
+  },
+  {
+    arxiv_id: "2501.12948",
+    title: "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via RL",
+    hook: "Pure reinforcement learning se model khud sochna, rukna, aur apni galti sudhaarna seekh gaya.",
+    tag: "Live Trending",
+  },
+  {
+    arxiv_id: "2205.14135",
+    title: "FlashAttention: Fast and Memory-Efficient Exact Attention",
+    hook: "Exact attention, zero approximation — bas GPU SRAM ka smart use karke 4x tez.",
+    tag: "Systems Favorite",
+  },
+];
+
+function readWeekendSaved(): Record<string, boolean> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem("ppy:weekend_saved");
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeWeekendSaved(saved: Record<string, boolean>): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem("ppy:weekend_saved", JSON.stringify(saved));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function extractArxivInput(raw: string): string | null {
   const s = raw.trim();
   const cleaned = s.toLowerCase().startsWith("arxiv:") ? s.slice(6).trim() : s;
@@ -276,6 +342,14 @@ export default function LibraryPage() {
   const [toast, setToast] = useState("");
   const [soundOn, setSoundOn] = useState(true);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Weekend Paper Drop state
+  const [trendingPicks, setTrendingPicks] = useState<TrendingPick[]>(FALLBACK_TRENDING_PICKS);
+  const [pickIdx, setPickIdx] = useState(0);
+  const [syncingTrending, setSyncingTrending] = useState(false);
+  const [syncedBanner, setSyncedBanner] = useState(false);
+  const [savedWeekend, setSavedWeekend] = useState<Record<string, boolean>>({});
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Add-a-paper modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -381,7 +455,19 @@ export default function LibraryPage() {
 
   useEffect(() => {
     setSoundOn(readSfxEnabled());
+    setSavedWeekend(readWeekendSaved());
     let alive = true;
+
+    // Fetch Weekend Paper Drop picks (fallback array stays active if static-only / offline)
+    fetch("/api/trending", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!alive || !data || !Array.isArray(data.picks) || data.picks.length === 0) return;
+        setTrendingPicks(data.picks);
+      })
+      .catch(() => {
+        // Keep built-in static fallback picks
+      });
 
     async function hydrateLibrary() {
       // 1. Hydrate pre-built static papers (story, lora, cot) in parallel
@@ -583,6 +669,7 @@ export default function LibraryPage() {
     return () => {
       alive = false;
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
       stopPolling();
     };
   }, [stopPolling]);
@@ -717,6 +804,37 @@ export default function LibraryPage() {
     }
   };
 
+  const handleSyncTrending = useCallback(async () => {
+    if (syncingTrending) return;
+    setSyncingTrending(true);
+    setSyncedBanner(false);
+    try {
+      const res = await fetch("/api/trending?refresh=1", { cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.picks) && data.picks.length > 0) {
+          setTrendingPicks(data.picks);
+          setPickIdx(0);
+        }
+      }
+    } catch {
+      // Static-only host — keep fallback picks cleanly
+    } finally {
+      setSyncingTrending(false);
+      setSyncedBanner(true);
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = setTimeout(() => setSyncedBanner(false), 2200);
+    }
+  }, [syncingTrending]);
+
+  const toggleWeekendBookmark = useCallback((arxivId: string) => {
+    setSavedWeekend((prev) => {
+      const next = { ...prev, [arxivId]: !prev[arxivId] };
+      writeWeekendSaved(next);
+      return next;
+    });
+  }, []);
+
   const readyPapers = papers.filter((p) => p.ready);
   const readyCount = readyPapers.length;
   const arxivOnlyCount = papers.length - readyCount;
@@ -724,6 +842,16 @@ export default function LibraryPage() {
     readyPapers.find((p) => (p.heardIdeas > 0 || p.savedSec > 0) && p.heardIdeas < p.totalIdeas) ||
     readyPapers.find((p) => p.heardIdeas > 0 || p.savedSec > 0) ||
     null;
+
+  const activePick = trendingPicks[pickIdx % trendingPicks.length] || FALLBACK_TRENDING_PICKS[0];
+  const matchedPickPaper = papers.find(
+    (p) =>
+      p.ready &&
+      (p.arxivId === activePick.arxiv_id ||
+        (activePick.paper_key && p.paperKey === activePick.paper_key) ||
+        p.paperKey === `arxiv-${activePick.arxiv_id.replace(".", "-")}`)
+  );
+  const isPickBookmarked = Boolean(savedWeekend[activePick.arxiv_id]);
 
   const trimmedQuery = searchQuery.trim().toLowerCase();
   const detectedArxiv = extractArxivInput(searchQuery);
@@ -782,6 +910,101 @@ export default function LibraryPage() {
         <p className="mt-2.5 text-[15px] text-[#55555c] m-0">
           {readyCount} ready · {papers.length} papers in library · drop any PDF or arXiv link
         </p>
+
+        {/* Weekend Paper Drop · You should check this out */}
+        <section
+          aria-label="Weekend Paper Drop"
+          className="mt-6 rounded-[18px] border-[1.5px] border-[#09090b] bg-[#ffe083] p-5 text-[#09090b]"
+          style={{ boxShadow: "0 10px 22px rgba(9, 9, 11, 0.10)" }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="m-0 text-[9px] uppercase tracking-[0.11em] font-semibold text-[#09090b]/80">
+              WEEKEND DROP · YOU SHOULD CHECK THIS OUT
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="px-2.5 py-0.5 rounded-full border border-[#09090b]/35 bg-[#fdf9ef]/70 text-[11px] font-medium text-[#09090b]">
+                Next drop: Sun 9 AM
+              </span>
+              <button
+                type="button"
+                onClick={handleSyncTrending}
+                disabled={syncingTrending}
+                className="px-2.5 py-0.5 rounded-full border-[1.5px] border-[#09090b] bg-[#09090b] text-[#fdf9ef] text-[11px] font-medium cursor-pointer disabled:opacity-60"
+              >
+                {syncingTrending ? "Syncing…" : syncedBanner ? "Synced!" : "Sync latest"}
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-3">
+            <p className="pp-meta m-0 text-[#09090b]/75">
+              arXiv · {activePick.arxiv_id} · {activePick.tag}
+              {typeof activePick.upvotes === "number" && activePick.upvotes > 0
+                ? ` · ${activePick.upvotes} ▲`
+                : ""}
+            </p>
+            <h2 className="pp-serif text-[24px] leading-[1.12] text-[#09090b] mt-1.5 mb-0">
+              {activePick.title}
+            </h2>
+            <p className="mt-2 mb-0 text-[14px] leading-[1.5] text-[#09090b]/85 max-w-[68ch]">
+              {activePick.hook}
+            </p>
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center gap-2.5">
+            {matchedPickPaper ? (
+              <button
+                type="button"
+                onClick={() => openReadyPaper(matchedPickPaper)}
+                className="px-4 py-2 rounded-[10px] bg-[#09090b] text-[#fdf9ef] pp-serif text-[15px] border-[1.5px] border-[#09090b] cursor-pointer"
+              >
+                Listen now
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() =>
+                  openAddModal({
+                    arxivId: activePick.arxiv_id,
+                    title: activePick.title,
+                    autoStart: true,
+                  })
+                }
+                className="px-4 py-2 rounded-[10px] bg-[#09090b] text-[#fdf9ef] pp-serif text-[15px] border-[1.5px] border-[#09090b] cursor-pointer"
+              >
+                Generate 5-min audio
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                playCardHover(pickIdx + 1, soundOn);
+                setPickIdx((prev) => (prev + 1) % trendingPicks.length);
+              }}
+              className="px-4 py-2 rounded-[10px] bg-transparent text-[#09090b] text-[13px] font-medium border-[1.5px] border-[#09090b] hover:bg-[#09090b]/8 cursor-pointer transition-colors"
+            >
+              Next pick →
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={isPickBookmarked}
+              onClick={() => toggleWeekendBookmark(activePick.arxiv_id)}
+              className={`px-3.5 py-2 rounded-[10px] text-[13px] font-medium border-[1.5px] border-[#09090b] cursor-pointer transition-colors ${
+                isPickBookmarked
+                  ? "bg-[#fdf9ef] text-[#09090b]"
+                  : "bg-transparent text-[#09090b] hover:bg-[#fdf9ef]/60"
+              }`}
+            >
+              {isPickBookmarked ? "Saved for weekend ✓" : "Bookmark"}
+            </button>
+
+            <span className="ml-auto text-[11px] text-[#09090b]/65 tabular-nums">
+              {(pickIdx % trendingPicks.length) + 1} / {trendingPicks.length}
+            </span>
+          </div>
+        </section>
 
         {/* Compact cream-and-ink filter pills + instant search / arXiv quick-ingest */}
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">

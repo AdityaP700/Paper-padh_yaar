@@ -175,6 +175,105 @@ def list_papers() -> list[dict]:
     return list(by_id.values())
 
 
+CURATED_WEEKEND_PICKS = [
+    {
+        "arxiv_id": "2106.09685",
+        "title": "LoRA: Low-Rank Adaptation of Large Language Models",
+        "hook": "10,000x kam trainable parameters — poora model freeze karke chhote adapter seekho.",
+        "tag": "Weekend Classic · Ready Now",
+        "paper_key": "lora",
+    },
+    {
+        "arxiv_id": "2201.11903",
+        "title": "Chain-of-Thought Prompting Elicits Reasoning in Large Language Models",
+        "hook": "Seedha answer mat maango — pehle steps likhwao, accuracy jump kar jaati hai.",
+        "tag": "Weekend Classic · Ready Now",
+        "paper_key": "cot",
+    },
+    {
+        "arxiv_id": "2501.12948",
+        "title": "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via RL",
+        "hook": "Pure reinforcement learning se reasoning khud ubhar kar aayi — bina supervised warmup ke.",
+        "tag": "Trending · 1-Click Audio",
+    },
+    {
+        "arxiv_id": "2205.14135",
+        "title": "FlashAttention: Fast and Memory-Efficient Exact Attention",
+        "hook": "Exact wahi attention, par GPU memory tiling se 4x tez.",
+        "tag": "Weekend Classic · 1-Click Audio",
+    },
+]
+
+
+def _get_trending_papers(refresh: bool = False) -> dict:
+    """Sync trending arXiv papers from HuggingFace Daily Papers (6h disk cache + curated fallback)."""
+    cache_path = DATA / "_cache" / "trending.json"
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    if not refresh and cache_path.is_file():
+        try:
+            cached = json.loads(cache_path.read_text(encoding="utf-8"))
+            if time.time() - cached.get("synced_at", 0) < 6 * 3600 and cached.get("picks"):
+                return cached
+        except (OSError, ValueError):
+            pass
+
+    live_picks = []
+    source = "curated"
+    try:
+        req = urllib.request.Request(
+            "https://huggingface.co/api/daily_papers?limit=6",
+            headers={"User-Agent": "PaperPadhYaar/1.0"},
+        )
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            items = json.loads(resp.read().decode("utf-8"))
+        if isinstance(items, list):
+            for entry in items:
+                paper = entry.get("paper") if isinstance(entry, dict) else None
+                if not isinstance(paper, dict):
+                    continue
+                aid = str(paper.get("id") or "").strip()
+                title = str(paper.get("title") or "").strip()
+                summary = str(paper.get("ai_summary") or paper.get("summary") or "").strip()
+                upvotes = paper.get("upvotes")
+                if not aid or not title:
+                    continue
+                first_sent = summary.split(". ")[0].strip()
+                if len(first_sent) > 130:
+                    first_sent = first_sent[:127].rstrip() + "..."
+                hook = first_sent or "Fresh trending paper — 1 click mein 5-minute Hinglish audio suno."
+                tag = f"Live Trending · {upvotes} upvotes" if isinstance(upvotes, int) and upvotes > 0 else "Live Trending · arXiv"
+                live_picks.append({
+                    "arxiv_id": aid,
+                    "title": title,
+                    "hook": hook,
+                    "tag": tag,
+                    "upvotes": upvotes if isinstance(upvotes, int) else None,
+                })
+            if live_picks:
+                source = "huggingface_daily_papers"
+    except Exception:
+        pass
+
+    # Put 2 instant-ready weekend classics first, then live synced trending papers (deduped by arxiv_id).
+    seen = set()
+    picks = []
+    for p in CURATED_WEEKEND_PICKS[:2] + live_picks + CURATED_WEEKEND_PICKS[2:]:
+        aid = p["arxiv_id"]
+        if aid in seen:
+            continue
+        seen.add(aid)
+        picks.append(p)
+        if len(picks) >= 8:
+            break
+
+    payload = {"synced_at": int(time.time()), "source": source, "picks": picks}
+    try:
+        cache_path.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+    return payload
+
+
 def _set_job(job_id: str, **updates):
     with jobs_lock:
         job = JOBS.get(job_id)
@@ -576,6 +675,9 @@ class Handler(SimpleHTTPRequestHandler):
             return self.reply(200, {"ask": bool(env("SARVAM_API_KEY"))})
         if route == "/api/papers":
             return self.reply(200, {"papers": list_papers()})
+        if route == "/api/trending":
+            refresh = "refresh=1" in urlsplit(self.path).query
+            return self.reply(200, _get_trending_papers(refresh=refresh))
         if route == "/api/guesses/summary":
             return self.reply(200, _guesses_summary())
         if route.startswith("/api/jobs/"):
