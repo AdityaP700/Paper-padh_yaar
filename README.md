@@ -103,6 +103,17 @@ Before building the certainty player, we ran a blind test (`scripts/certainty_te
 
 ## 6. Architecture & Pipeline
 
+![Paper Padh, Yaar — How It Works](docs/workflow.jpg)
+
+```mermaid
+flowchart LR
+    A["1. Drop PDF / arXiv<br/>Upload PDF or pick from 10-Paper Library"] --> B["2. Parse & Chunk<br/>Sarvam Document AI<br/>(headings, equations, tables)"]
+    B --> C["3. Rate Certainty<br/>Sarvam 105B + Sarvam Prism<br/>(Pakka / Lagta hai / Proof kahan)"]
+    C --> D["4. Speak & Podcast<br/>Sarvam's latest TTS model<br/>(Aparna + Shubh in 6 languages)"]
+    D --> E["5. Listen & Ask<br/>Audiobook Player +<br/>Stereo Voice Guide"]
+    E -->|"Speak Doubt (Saaras STT) → Answer & Check-Back (Sarvam 105B)"| D
+```
+
 ```text
 PDF / arXiv URL
    │
