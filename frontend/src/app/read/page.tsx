@@ -47,6 +47,18 @@ const SLEEP_ANNOUNCE: Record<SleepMode, string> = {
 
 const DOUBT_CHIPS = ["Iska simple example do", "Ye kyun zaroori hai?"] as const;
 
+const DOUBT_LOAD_STEPS = [
+  "1. Reading this chapter's exact notes",
+  "2. Sarvam 105B checking facts & framing example",
+  "3. Aparna recording voice reply",
+] as const;
+
+const PODCAST_LOAD_STEPS = [
+  "1. Sarvam 105B scripting Aparna & Shubh banter",
+  "2. Recording 2 voices in parallel on Sarvam TTS",
+  "3. Stitching studio audio clip",
+] as const;
+
 type PodcastTurn = { name: string; text: string };
 
 const PODCAST_LANGS = [
@@ -160,8 +172,22 @@ function ReaderPageInner() {
   const [drawerMode, setDrawerMode] = useState<"doubt" | "podcast" | null>(null);
   const [doubtInput, setDoubtInput] = useState("");
   const [doubtLoading, setDoubtLoading] = useState(false);
-  const [doubtReply, setDoubtReply] = useState<{ text: string; audioUrl?: string } | null>(null);
+  const [doubtReply, setDoubtReply] = useState<{
+    text: string;
+    audioUrl?: string;
+    check?: string;
+    checkAudioUrl?: string;
+  } | null>(null);
   const [doubtError, setDoubtError] = useState("");
+  const [checkInput, setCheckInput] = useState("");
+  const [gradeLoading, setGradeLoading] = useState(false);
+  const [gradeReply, setGradeReply] = useState<{
+    right: boolean | null;
+    text: string;
+    audioUrl?: string;
+  } | null>(null);
+  const [gradeError, setGradeError] = useState("");
+  const [loadStepIdx, setLoadStepIdx] = useState(0);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [tourStep, setTourStep] = useState<number | null>(null);
   const [toastMsg, setToastMsg] = useState("");
@@ -357,6 +383,19 @@ function ReaderPageInner() {
       audioRef.current.volume = calm ? 0.65 : 1.0;
     }
   }, [calm, lettersOn, speed, audiobook]);
+
+  // Cycle orchestration loader steps (0 -> 1 -> 2 every 2.2s) while Ask-a-Doubt or 2-Host Podcast runs
+  useEffect(() => {
+    if (!doubtLoading && !podcastLoading) {
+      setLoadStepIdx(0);
+      return;
+    }
+    setLoadStepIdx(0);
+    const timer = setInterval(() => {
+      setLoadStepIdx((prev) => (prev < 2 ? prev + 1 : 2));
+    }, 2200);
+    return () => clearInterval(timer);
+  }, [doubtLoading, podcastLoading]);
 
   // Persist exact playhead (t seconds) smoothly while playing (every ~2s)
   useEffect(() => {
@@ -1162,6 +1201,9 @@ function ReaderPageInner() {
       setDoubtLoading(true);
       setDoubtError("");
       setDoubtReply(null);
+      setCheckInput("");
+      setGradeReply(null);
+      setGradeError("");
 
       try {
         const contextStr = `${paper?.title || ""} — ${currentPiece?.section || ""}: ${
@@ -1196,9 +1238,19 @@ function ReaderPageInner() {
             ? data.audio
             : `data:audio/wav;base64,${data.audio}`;
         }
+        const checkText =
+          typeof data.check === "string" && data.check.trim() ? data.check.trim() : undefined;
+        let checkAudioUrl: string | undefined;
+        if (typeof data.check_audio === "string" && data.check_audio.trim()) {
+          checkAudioUrl = data.check_audio.startsWith("data:")
+            ? data.check_audio
+            : `data:audio/wav;base64,${data.check_audio}`;
+        }
         setDoubtReply({
           text: replyText || "Is chapter ke notes mein iska seedha jawab nahi mila.",
           audioUrl,
+          check: checkText,
+          checkAudioUrl,
         });
         if (replyText) announce(replyText);
         if (audioUrl) playDoubtAudio(audioUrl);
@@ -1212,6 +1264,57 @@ function ReaderPageInner() {
     },
     [doubtLoading, paper, currentPiece, announce, playDoubtAudio]
   );
+
+  const submitGrade = useCallback(async () => {
+    const checkQ = doubtReply?.check;
+    const reply = checkInput.trim().slice(0, 300);
+    if (!checkQ || !reply || gradeLoading) return;
+
+    setGradeLoading(true);
+    setGradeError("");
+    setGradeReply(null);
+
+    try {
+      const res = await fetch("/api/grade", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          check: checkQ,
+          reply,
+          calm: calmRef.current,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setGradeError(
+          (typeof data.error === "string" && data.error.trim()) ||
+            `Server error (${res.status}). Try again shortly.`
+        );
+        return;
+      }
+      const feedbackText =
+        typeof data.text === "string" && data.text.trim()
+          ? data.text.trim()
+          : "Nice try! Let's keep going.";
+      let audioUrl: string | undefined;
+      if (typeof data.audio === "string" && data.audio.trim()) {
+        audioUrl = data.audio.startsWith("data:")
+          ? data.audio
+          : `data:audio/wav;base64,${data.audio}`;
+      }
+      setGradeReply({
+        right: typeof data.right === "boolean" ? data.right : null,
+        text: feedbackText,
+        audioUrl,
+      });
+      announce(feedbackText);
+      if (audioUrl) playDoubtAudio(audioUrl);
+    } catch {
+      setGradeError("Could not reach the server to check your reply.");
+    } finally {
+      setGradeLoading(false);
+    }
+  }, [doubtReply, checkInput, gradeLoading, announce, playDoubtAudio]);
 
   // Keyboard map: ArrowLeft/ArrowRight + full web/index.html parity + 1/2/3 Pakka ya kachcha + A doubt + ? shortcuts
   useEffect(() => {
@@ -2123,6 +2226,56 @@ function ReaderPageInner() {
                     </button>
                   </form>
 
+                  {doubtLoading && (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className="mt-4 p-4 rounded-[14px] border-[1.5px] border-[#09090b] bg-[#ffe083] text-[#09090b]"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <span aria-hidden="true" className="inline-flex items-end gap-[3px] h-4">
+                          {[10, 16, 12, 16, 8].map((h, barIdx) => (
+                            <span
+                              key={barIdx}
+                              className="w-[3px] rounded-full bg-[#09090b] motion-safe:animate-pulse"
+                              style={{ height: `${h}px`, animationDelay: `${barIdx * 140}ms` }}
+                            />
+                          ))}
+                        </span>
+                        <span className="pp-meta m-0 text-[#09090b]/85">SARVAM ORCHESTRATING</span>
+                      </div>
+                      <ol className="list-none p-0 mt-3 mb-0 flex flex-col gap-2">
+                        {DOUBT_LOAD_STEPS.map((label, sIdx) => {
+                          const done = sIdx < loadStepIdx;
+                          const active = sIdx === loadStepIdx;
+                          return (
+                            <li
+                              key={label}
+                              className={`flex items-center gap-2 text-[12.5px] ${
+                                active
+                                  ? "font-semibold text-[#09090b]"
+                                  : done
+                                  ? "text-[#09090b]/80"
+                                  : "text-[#09090b]/45"
+                              }`}
+                            >
+                              <span className="w-3.5 text-center shrink-0" aria-hidden="true">
+                                {done ? (
+                                  "✓"
+                                ) : active ? (
+                                  <span className="inline-block w-2 h-2 rounded-full bg-[#09090b] motion-safe:animate-pulse" />
+                                ) : (
+                                  <span className="inline-block w-2 h-2 rounded-full border-[1.5px] border-[#09090b]/45" />
+                                )}
+                              </span>
+                              <span>{label}</span>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    </div>
+                  )}
+
                   {doubtError && (
                     <p
                       role="status"
@@ -2133,23 +2286,122 @@ function ReaderPageInner() {
                   )}
 
                   {doubtReply && (
-                    <div
-                      role="status"
-                      aria-live="polite"
-                      className="mt-4 p-4 rounded-[14px] border-[1.5px] border-[#09090b] bg-white"
-                    >
-                      <p className="text-[14px] leading-[1.6] text-[#09090b] m-0">
-                        {doubtReply.text}
-                      </p>
-                      {doubtReply.audioUrl && (
-                        <div className="mt-3 flex items-center gap-2.5">
-                          <button
-                            type="button"
-                            onClick={() => playDoubtAudio(doubtReply.audioUrl!)}
-                            className="px-3 py-1 rounded-[8px] border-[1.5px] border-[#09090b] bg-[#fdf9ef] hover:bg-[#d5ee84] text-[12px] font-medium text-[#09090b] cursor-pointer"
+                    <div className="mt-4 flex flex-col gap-3">
+                      <div
+                        role="status"
+                        aria-live="polite"
+                        className="p-4 rounded-[14px] border-[1.5px] border-[#09090b] bg-white"
+                      >
+                        <p className="pp-meta m-0 text-[#55555c]">APARNA</p>
+                        <p className="mt-1.5 text-[14px] leading-[1.6] text-[#09090b] m-0">
+                          {doubtReply.text}
+                        </p>
+                        {doubtReply.audioUrl && (
+                          <div className="mt-3 flex items-center gap-2.5">
+                            <button
+                              type="button"
+                              onClick={() => playDoubtAudio(doubtReply.audioUrl!)}
+                              className="px-3 py-1 rounded-[8px] border-[1.5px] border-[#09090b] bg-[#fdf9ef] hover:bg-[#d5ee84] text-[12px] font-medium text-[#09090b] cursor-pointer"
+                            >
+                              Replay voice
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Two-Way Check-Back Conversation (POST /api/grade) */}
+                      {doubtReply.check && (
+                        <div
+                          aria-label="Your turn check-back"
+                          className="p-4 rounded-[14px] border-[1.5px] border-[#09090b] bg-[#d5ee84] text-[#09090b]"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="pp-meta m-0 text-[#09090b]/80">YOUR TURN · CHECK-BACK</p>
+                            {doubtReply.checkAudioUrl && (
+                              <button
+                                type="button"
+                                onClick={() => playDoubtAudio(doubtReply.checkAudioUrl!)}
+                                className="px-2.5 py-0.5 rounded-full border-[1.5px] border-[#09090b] bg-[#fdf9ef] text-[11px] font-medium text-[#09090b] cursor-pointer"
+                              >
+                                Hear question
+                              </button>
+                            )}
+                          </div>
+                          <p className="mt-1.5 mb-0 text-[13.5px] font-medium leading-[1.5] text-[#09090b]">
+                            {doubtReply.check}
+                          </p>
+
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              submitGrade();
+                            }}
+                            className="mt-3 flex items-center gap-2"
                           >
-                            Replay voice
-                          </button>
+                            <input
+                              type="text"
+                              value={checkInput}
+                              onChange={(e) => setCheckInput(e.target.value)}
+                              placeholder="Apne words mein 1 line likho..."
+                              aria-label="Your check-back reply"
+                              maxLength={300}
+                              className="flex-1 min-w-0 px-3 py-2 rounded-[10px] border-[1.5px] border-[#09090b] bg-[#fdf9ef] text-[13px] text-[#09090b] placeholder:text-[#55555c]/75"
+                            />
+                            <button
+                              type="submit"
+                              disabled={gradeLoading || !checkInput.trim()}
+                              className="px-3.5 py-2 rounded-[10px] bg-[#09090b] text-[#fdf9ef] border-[1.5px] border-[#09090b] text-[12.5px] font-semibold cursor-pointer shrink-0 disabled:opacity-45"
+                            >
+                              {gradeLoading ? "…" : "Check reply"}
+                            </button>
+                          </form>
+
+                          {gradeLoading && (
+                            <p
+                              role="status"
+                              className="mt-2.5 mb-0 text-[12px] font-medium text-[#09090b]/80 motion-safe:animate-pulse"
+                            >
+                              Checking your understanding…
+                            </p>
+                          )}
+
+                          {gradeError && (
+                            <p role="status" className="mt-2.5 mb-0 text-[12.5px] text-[#991b1b]">
+                              {gradeError}
+                            </p>
+                          )}
+
+                          {gradeReply && (
+                            <div
+                              role="status"
+                              aria-live="polite"
+                              className="mt-3 pt-3 border-t border-[#09090b]/20"
+                            >
+                              <span
+                                className={`inline-block px-2.5 py-0.5 rounded-full border-[1.5px] border-[#09090b] text-[11px] font-semibold ${
+                                  gradeReply.right === true
+                                    ? "bg-[#09090b] text-[#fdf9ef]"
+                                    : "bg-[#ffe083] text-[#09090b]"
+                                }`}
+                              >
+                                {gradeReply.right === true
+                                  ? "Sahi samjhe!"
+                                  : "Ek aur angle se dekhte hain"}
+                              </span>
+                              <p className="mt-2 mb-0 text-[13.5px] leading-[1.55] text-[#09090b]">
+                                {gradeReply.text}
+                              </p>
+                              {gradeReply.audioUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() => playDoubtAudio(gradeReply.audioUrl!)}
+                                  className="mt-2.5 px-3 py-1 rounded-[8px] border-[1.5px] border-[#09090b] bg-[#fdf9ef] hover:bg-white text-[12px] font-medium text-[#09090b] cursor-pointer"
+                                >
+                                  Replay
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -2222,6 +2474,56 @@ function ReaderPageInner() {
                       </>
                     )}
                   </div>
+
+                  {podcastLoading && (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className="mt-4 p-4 rounded-[14px] border-[1.5px] border-[#09090b] bg-[#ffe083] text-[#09090b]"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <span aria-hidden="true" className="inline-flex items-end gap-[3px] h-4">
+                          {[10, 16, 12, 16, 8].map((h, barIdx) => (
+                            <span
+                              key={barIdx}
+                              className="w-[3px] rounded-full bg-[#09090b] motion-safe:animate-pulse"
+                              style={{ height: `${h}px`, animationDelay: `${barIdx * 140}ms` }}
+                            />
+                          ))}
+                        </span>
+                        <span className="pp-meta m-0 text-[#09090b]/85">STUDIO ORCHESTRATION</span>
+                      </div>
+                      <ol className="list-none p-0 mt-3 mb-0 flex flex-col gap-2">
+                        {PODCAST_LOAD_STEPS.map((label, sIdx) => {
+                          const done = sIdx < loadStepIdx;
+                          const active = sIdx === loadStepIdx;
+                          return (
+                            <li
+                              key={label}
+                              className={`flex items-center gap-2 text-[12.5px] ${
+                                active
+                                  ? "font-semibold text-[#09090b]"
+                                  : done
+                                  ? "text-[#09090b]/80"
+                                  : "text-[#09090b]/45"
+                              }`}
+                            >
+                              <span className="w-3.5 text-center shrink-0" aria-hidden="true">
+                                {done ? (
+                                  "✓"
+                                ) : active ? (
+                                  <span className="inline-block w-2 h-2 rounded-full bg-[#09090b] motion-safe:animate-pulse" />
+                                ) : (
+                                  <span className="inline-block w-2 h-2 rounded-full border-[1.5px] border-[#09090b]/45" />
+                                )}
+                              </span>
+                              <span>{label}</span>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    </div>
+                  )}
 
                   {podcastError && (
                     <p
