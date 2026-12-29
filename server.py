@@ -314,7 +314,7 @@ def _generate_podcast(title: str, section: str, text: str, lang: str = "en-IN") 
     lang_desc, lang_code = PODCAST_LANGS.get(lang, PODCAST_LANGS["en-IN"])
     model = env("SARVAM_TTS_MODEL", "bulbul:v4-flash")
     cache_key = hashlib.sha256(
-        json.dumps({"v": 1, "title": title, "section": section, "text": text, "lang": lang_code, "model": model}, sort_keys=True).encode()
+        json.dumps({"v": 2, "title": title, "section": section, "text": text, "lang": lang_code, "model": model}, sort_keys=True).encode()
     ).hexdigest()[:20]
     cache_path = DATA / "_cache" / "podcast" / f"{cache_key}.json"
     cache_path.parent.mkdir(parents=True, exist_ok=True)
@@ -327,7 +327,7 @@ def _generate_podcast(title: str, section: str, text: str, lang: str = "en-IN") 
     sys_prompt = (
         "Write a lively 4-turn NotebookLM-style mini-podcast between two Indian friends discussing one research paper idea.\n"
         "Hosts: Aparna (curious student who asks the sharp doubt) and Shubh (warm senior who explains with a concrete everyday analogy).\n"
-        f"Language: {lang_desc}.\n"
+        f"Language: {lang_desc}. You MUST write in this exact language and script!\n"
         "Rules:\n"
         "- Exactly 4 turns alternating: Aparna, Shubh, Aparna, Shubh.\n"
         "- Each turn MUST be 1-2 short spoken sentences, strictly under 210 characters, NO markdown, NO symbols (= * / % [ ]), NO citations.\n"
@@ -336,25 +336,31 @@ def _generate_podcast(title: str, section: str, text: str, lang: str = "en-IN") 
     )
     user_prompt = f"Paper: {title}\nSection: {section}\nIdea: {text[:700]}"
     clean_turns = []
-    try:
-        raw_reply = sarvam.chat(
-            [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}],
-            max_tokens=8000,
-            temperature=0.4,
-        )
-        m = re.search(r"\{.*\}", raw_reply, re.S)
-        parsed = json.loads(m.group(0) if m else raw_reply)
-        turns = parsed.get("turns") if isinstance(parsed, dict) else None
-        if isinstance(turns, list):
-            for i, t in enumerate(turns[:4]):
-                name = "Aparna" if i % 2 == 0 else "Shubh"
-                line = re.sub(r"[*_`#\[\]<>]", "", str(t.get("text") or "")).strip()[:240]
-                if line:
-                    clean_turns.append({"name": name, "text": line})
-    except Exception:
-        clean_turns = []
+    for attempt in range(2):
+        try:
+            raw_reply = sarvam.chat(
+                [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}],
+                max_tokens=8000,
+                temperature=0.4,
+                cache_tag=f"pod-v2-{lang_code}-{attempt}",
+            )
+            m = re.search(r"\{.*\}", raw_reply, re.S)
+            parsed = json.loads(m.group(0) if m else raw_reply)
+            turns = parsed.get("turns") if isinstance(parsed, dict) else None
+            if isinstance(turns, list):
+                for i, t in enumerate(turns[:4]):
+                    name = "Aparna" if i % 2 == 0 else "Shubh"
+                    line = re.sub(r"[*_`#\[\]<>]", "", str(t.get("text") or "")).strip()[:240]
+                    if line:
+                        clean_turns.append({"name": name, "text": line})
+            if len(clean_turns) >= 2:
+                break
+        except Exception:
+            clean_turns = []
 
+    used_fallback = False
     if len(clean_turns) < 2:
+        used_fallback = True
         short = text.strip().split(". ")[0][:180]
         clean_turns = [
             {"name": "Aparna", "text": f"Wait Shubh, in {title}, what is the real takeaway from {section}?"},
@@ -385,10 +391,11 @@ def _generate_podcast(title: str, section: str, text: str, lang: str = "en-IN") 
         "turns": clean_turns,
         "audio": "data:audio/wav;base64," + base64.b64encode(combined).decode("ascii"),
     }
-    try:
-        cache_path.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
-    except OSError:
-        pass
+    if not used_fallback:
+        try:
+            cache_path.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
     return result
 
 
