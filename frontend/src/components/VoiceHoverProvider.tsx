@@ -200,30 +200,69 @@ export function VoiceHoverProvider() {
     };
   }, [voiceGuide]);
 
-  if (!voiceGuide) return null;
+  const skipToMain = useCallback(() => {
+    const target =
+      (document.getElementById("audio-player") as HTMLElement | null) ||
+      (document.querySelector("main") as HTMLElement | null);
+    if (target) {
+      if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+      target.focus({ preventScroll: false });
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, []);
 
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="fixed bottom-4 left-4 z-50 inline-flex items-center gap-2.5 px-3.5 py-2 rounded-full bg-[#09090b] text-[#fdf9ef] border-[1.5px] border-[#09090b] text-[12px] font-medium max-w-[calc(100vw-2rem)]"
-      style={{ boxShadow: "0 6px 16px rgba(9, 9, 11, 0.2)" }}
-    >
-      <span
-        aria-hidden="true"
-        className="w-2 h-2 rounded-full bg-[#d5ee84] shrink-0"
-      />
-      <span className="truncate">
-        Voice Guide ON · Move cursor or Tab to hear layout (V)
-      </span>
-      <button
-        type="button"
-        data-speak="Turn off Voice Guide"
-        onClick={() => setEnabled(false, false)}
-        className="px-2 py-0.5 rounded-full bg-[#fdf9ef] text-[#09090b] text-[11px] font-semibold border-0 cursor-pointer shrink-0"
+    <>
+      <p className="sr-only">
+        Paper Padh, Yaar. Research papers explained aloud. Press Enter on the first button to turn on Stereo Voice Guide, press V anytime, or press Tab to skip to main content.
+      </p>
+      <div
+        role="region"
+        aria-label="Accessibility quick start"
+        className="sr-only focus-within:not-sr-only focus-within:fixed focus-within:top-3 focus-within:left-1/2 focus-within:-translate-x-1/2 focus-within:z-[60] focus-within:flex focus-within:flex-wrap focus-within:items-center focus-within:gap-2 focus-within:px-4 focus-within:py-2.5 focus-within:rounded-full focus-within:bg-[#ffe083] focus-within:text-[#09090b] focus-within:border-[2px] focus-within:border-[#09090b] focus-within:shadow-[0_6px_0_#09090b]"
       >
-        Turn off
-      </button>
-    </div>
+        <button
+          type="button"
+          data-speak={voiceGuide ? "Turn off Stereo Voice Guide" : "Turn on Stereo Voice Guide"}
+          onClick={() => setEnabled(!voiceGuide, true)}
+          className="px-3.5 py-1.5 rounded-full bg-[#09090b] text-[#fdf9ef] text-[13px] font-semibold cursor-pointer border-0"
+        >
+          {voiceGuide ? "Turn off Stereo Voice Guide (V)" : "Turn on Stereo Voice Guide (Enter or V)"}
+        </button>
+        <button
+          type="button"
+          data-speak="Skip straight to paper and audio player"
+          onClick={skipToMain}
+          className="px-3.5 py-1.5 rounded-full bg-[#fdf9ef] text-[#09090b] text-[13px] font-semibold cursor-pointer border-[1.5px] border-[#09090b]"
+        >
+          Skip to paper &amp; player
+        </button>
+      </div>
+
+      {voiceGuide && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-4 left-4 z-50 inline-flex items-center gap-2.5 px-3.5 py-2 rounded-full bg-[#09090b] text-[#fdf9ef] border-[1.5px] border-[#09090b] text-[12px] font-medium max-w-[calc(100vw-2rem)]"
+          style={{ boxShadow: "0 6px 16px rgba(9, 9, 11, 0.2)" }}
+        >
+          <span
+            aria-hidden="true"
+            className="w-2 h-2 rounded-full bg-[#d5ee84] shrink-0"
+          />
+          <span className="truncate">
+            Voice Guide ON · Move cursor or Tab to hear layout (V)
+          </span>
+          <button
+            type="button"
+            data-speak="Turn off Voice Guide"
+            onClick={() => setEnabled(false, false)}
+            className="px-2 py-0.5 rounded-full bg-[#fdf9ef] text-[#09090b] text-[11px] font-semibold border-0 cursor-pointer shrink-0"
+          >
+            Turn off
+          </button>
+        </div>
+      )}
+    </>
   );
 }

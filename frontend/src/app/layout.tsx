@@ -23,8 +23,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         />
       </head>
       <body className="bg-[#fdf9ef] text-[#09090b] antialiased selection:bg-[#ffe083] selection:text-[#09090b]">
-        {children}
         <VoiceHoverProvider />
+        {children}
       </body>
     </html>
   );
