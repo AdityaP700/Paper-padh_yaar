@@ -335,39 +335,50 @@ def _generate_podcast(title: str, section: str, text: str, lang: str = "en-IN") 
         'Reply ONLY with valid JSON: {"turns":[{"name":"Aparna","text":"..."},{"name":"Shubh","text":"..."},{"name":"Aparna","text":"..."},{"name":"Shubh","text":"..."}]}'
     )
     user_prompt = f"Paper: {title}\nSection: {section}\nIdea: {text[:700]}"
-    raw_reply = sarvam.chat(sys_prompt, user_prompt, max_tokens=520, temperature=0.4)
-    m = re.search(r"\{.*\}", raw_reply, re.S)
-    parsed = json.loads(m.group(0) if m else raw_reply)
-    turns = parsed.get("turns") if isinstance(parsed, dict) else None
-    if not isinstance(turns, list) or len(turns) < 2:
-        raise ValueError("bad podcast turns")
-
     clean_turns = []
-    for i, t in enumerate(turns[:4]):
-        name = "Aparna" if i % 2 == 0 else "Shubh"
-        line = re.sub(r"[*_`#\[\]<>]", "", str(t.get("text") or "")).strip()[:240]
-        if line:
-            clean_turns.append({"name": name, "text": line})
-    if not clean_turns:
-        raise ValueError("empty turns")
+    try:
+        raw_reply = sarvam.chat(
+            [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}],
+            max_tokens=8000,
+            temperature=0.4,
+            reasoning_effort="low",
+        )
+        m = re.search(r"\{.*\}", raw_reply, re.S)
+        parsed = json.loads(m.group(0) if m else raw_reply)
+        turns = parsed.get("turns") if isinstance(parsed, dict) else None
+        if isinstance(turns, list):
+            for i, t in enumerate(turns[:4]):
+                name = "Aparna" if i % 2 == 0 else "Shubh"
+                line = re.sub(r"[*_`#\[\]<>]", "", str(t.get("text") or "")).strip()[:240]
+                if line:
+                    clean_turns.append({"name": name, "text": line})
+    except Exception:
+        clean_turns = []
 
-    def _speak_turn(turn):
+    if len(clean_turns) < 2:
+        short = text.strip().split(". ")[0][:180]
+        clean_turns = [
+            {"name": "Aparna", "text": f"Wait Shubh, in {title}, what is the real takeaway from {section}?"},
+            {"name": "Shubh", "text": f"Simple hai Aparna. {short}."},
+            {"name": "Aparna", "text": "Oh nice! So we do not need to memorize the scary math first, just this core idea?"},
+            {"name": "Shubh", "text": "Exactly! Once this picture clicks in your head, the rest of the paper feels way easier."},
+        ]
+
+    from app.pipeline.speak import is_expressive_model, speak_one
+    expressive = is_expressive_model(model)
+
+    def _speak_turn(idx_turn):
+        idx, turn = idx_turn
         speaker = "aparna_en_companion" if turn["name"] == "Aparna" else "shubh_enhi_companion"
-        wav_bytes, _ = sarvam.tts(
-            turn["text"],
-            speaker=speaker,
-            language=lang_code,
-            model=model,
-            pace=1.0,
-            pitch=0.0,
-            loudness=1.0,
-            temperature=None,
-            preprocess=True,
+        mood_id = "curious" if turn["name"] == "Aparna" else "chill"
+        wav_bytes, _ = speak_one(
+            f"pod_{idx}", turn["text"], mood_id, model, speaker, lang_code,
+            expressive=expressive, calm=False, dry_run=False,
         )
         return wav_bytes
 
     with ThreadPoolExecutor(max_workers=4) as pool:
-        wav_blobs = list(pool.map(_speak_turn, clean_turns))
+        wav_blobs = list(pool.map(_speak_turn, enumerate(clean_turns)))
 
     combined = _stitch_wavs(wav_blobs, pause_ms=220)
     result = {
