@@ -31,7 +31,7 @@ from app.languages import (
     get_lang_profile,
     prosody_for,
 )
-from app.language_qa import lint_naturalness, prism_naturalness
+from app.language_qa import detect_audio_artifacts, lint_naturalness, prism_naturalness
 from app.speakable import problems as speakable_problems
 
 FRONTEND_OUT = ROOT / "frontend" / "out"
@@ -519,26 +519,34 @@ def _generate_read_lang(
     lang: str,
     certainty_level: str | None = None,
     calm: bool = False,
+    vibe: str = "classic",
 ) -> dict:
-    """Adapt one paper chapter into natural Tamil, Bengali, or Telugu speech with tuned prosody."""
+    """Adapt one paper chapter into natural speech with tuned prosody, optional Simran 3-beat chill vibe,
+    Prism self-healing QA, and acoustic hiss/stretch artifact auto-recovery."""
     if lang not in SUPPORTED_READ_LANGS:
         raise ValueError("Unsupported language")
+    vibe_mode = "chill" if vibe == "chill" else "classic"
     prof = get_lang_profile(lang)
     pros = prosody_for(lang, certainty_level=certainty_level, calm=calm)
     model = env("SARVAM_TTS_MODEL", "bulbul:v4-flash")
 
+    # Simran (simran_hi_conversation) is the winning nonchalant Hinglish voice for Chill vibe.
+    target_speaker = "simran_hi_conversation" if (vibe_mode == "chill" and lang == "en-IN") else prof["speaker"]
+    tts_lang = "hi-IN" if (vibe_mode == "chill" and lang == "en-IN") else lang
+
     cache_key = hashlib.sha256(
         json.dumps(
             {
-                "v": 3,
+                "v": 4,
                 "title": title,
                 "section": section,
                 "text": text,
                 "lang": lang,
+                "vibe": vibe_mode,
                 "certainty": certainty_level or "",
                 "calm": calm,
                 "model": model,
-                "speaker": prof["speaker"],
+                "speaker": target_speaker,
             },
             sort_keys=True,
         ).encode()
@@ -557,12 +565,20 @@ def _generate_read_lang(
         if opener
         else ""
     )
+    chill_extra = (
+        "\nCHILL NONCHALANT DELIVERY STYLE:\n"
+        "- Sound like a super-sharp, laid-back friend chatting over late-night chai — NEVER like a textbook read-out.\n"
+        "- Structure into 3 crisp conversational beats (1. casual hook like 'अरे सुनो...' or 'Wait...', 2. the core insight, 3. a relaxed everyday punchline).\n"
+        "- Short natural fragments, light '...' hesitation before a reveal, zero stiff words like 'Furthermore' or 'In conclusion'.\n"
+        if vibe_mode == "chill"
+        else ""
+    )
     sys_prompt = (
         f"You are a warm Indian senior explaining one section of a research paper aloud in {prof['name']} ({prof['native_label']}).\n"
-        f"{prof['style_rules']}\n"
+        f"{prof['style_rules']}{chill_extra}\n"
         "STRICT RULES:\n"
         f"{opener_rule}"
-        "- Keep it crisp, warm, and strictly under 410 characters total so it plays cleanly in one expressive breath.\n"
+        "- Keep it crisp, warm, and strictly under 410 characters total so it plays cleanly.\n"
         "- Preserve ALL facts and numbers from the source; never invent any new number or fact.\n"
         "- NO symbols (= + * / % [ ] < > # _ ^), NO citations, NO markdown, NO URLs.\n"
         "- Use commas for natural breath pauses and '...' before an important takeaway so syllable stress lands clearly.\n"
@@ -571,10 +587,10 @@ def _generate_read_lang(
     user_prompt = f"Paper: {title}\nSection: {section}\nSource explanation:\n{text[:900]}"
 
     script = ""
-    qa_meta = {"choice": "natural_spoken", "natural_prob": 1.0, "lint_issues": []}
+    qa_meta = {"choice": "natural_spoken", "natural_prob": 1.0, "lint_issues": [], "audio_retried": False}
     messages = [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}]
     for attempt in range(3):
-        raw = sarvam.chat(messages, max_tokens=8000, temperature=0.35, cache_tag=f"readlang-v3-{lang}-{attempt}")
+        raw = sarvam.chat(messages, max_tokens=8000, temperature=0.35, cache_tag=f"readlang-v4-{lang}-{vibe_mode}-{attempt}")
         candidate = re.sub(r"[*_`#\[\]<>]", "", raw).strip()
         candidate = " ".join(candidate.split())
         if len(candidate) > 435:
@@ -587,6 +603,7 @@ def _generate_read_lang(
             "choice": prism_res["choice"],
             "natural_prob": prism_res["natural_prob"],
             "lint_issues": issues,
+            "audio_retried": False,
         }
         if not issues and prism_res["passed"]:
             script = candidate
@@ -609,38 +626,77 @@ def _generate_read_lang(
     from app.pipeline.speak import EXPRESSIVE_LIMIT, FLASH_LIMIT, is_expressive_model, join_wavs, split_sentences
     expressive = is_expressive_model(model)
     limit = EXPRESSIVE_LIMIT if expressive else FLASH_LIMIT
-    tag = pros["tag"] if expressive and pros["tag"] else ""
-    max_part = limit - len(tag)
-    parts = split_sentences(script, max_part) if len(script) > max_part else [script]
 
-    def _synth_with_speaker(speaker_id: str, use_model: str | None = None) -> bytes:
-        m_id = use_model or model
+    # Build beat list: in Chill mode, split into up to 3 micro-prosody beats (hook -> insight -> landing)
+    # with safe pitch bounds (>= -0.04) so neural TTS never stretches sibilants ('ssssshhhhh').
+    raw_sents = [s.strip() for s in re.split(r"(?<=[.!?।])\s+", script) if s.strip()]
+    if vibe_mode == "chill" and len(raw_sents) >= 3:
+        mid = max(1, len(raw_sents) // 2)
+        beat_texts = [
+            raw_sents[0],
+            " ".join(raw_sents[1:mid + 1]),
+            " ".join(raw_sents[mid + 1:]),
+        ]
+        beat_texts = [b for b in beat_texts if b.strip()]
+    else:
+        beat_texts = [script]
+
+    chill_arcs = [
+        {"pace": max(0.88, pros["pace"] - 0.03), "pitch": -0.03, "loudness": 0.97, "tag": ""},
+        {"pace": min(1.03, pros["pace"] + 0.03), "pitch": 0.02, "loudness": 1.04, "tag": "<happy>" if not calm else ""},
+        {"pace": max(0.89, pros["pace"] - 0.02), "pitch": -0.03, "loudness": 0.96, "tag": ""},
+    ]
+
+    def _synth_beat(beat_text: str, speaker_id: str, m_id: str, arc: dict) -> bytes:
         m_expr = is_expressive_model(m_id)
-        m_tag = pros["tag"] if m_expr and pros["tag"] else ""
+        m_tag = arc["tag"] if m_expr and arc.get("tag") else ""
         m_limit = EXPRESSIVE_LIMIT if m_expr else FLASH_LIMIT
-        m_parts = split_sentences(script, m_limit - len(m_tag)) if len(script) > (m_limit - len(m_tag)) else [script]
-        clips = []
-        for p in m_parts:
+        parts = split_sentences(beat_text, m_limit - len(m_tag)) if len(beat_text) > (m_limit - len(m_tag)) else [beat_text]
+        sub_clips = []
+        for p in parts:
             body = {
                 "text": (m_tag + p) if m_tag else p,
-                "language_code": lang,
+                "language_code": tts_lang,
                 "model": m_id,
                 "speaker": speaker_id,
-                "pace": pros["pace"],
-                "pitch": pros["pitch"],
-                "loudness": pros["loudness"],
+                "pace": round(float(arc["pace"]), 2),
+                "pitch": round(float(arc["pitch"]), 2),
+                "loudness": round(float(arc["loudness"]), 2),
                 "enable_preprocessing": True,
                 "speech_sample_rate": 22050,
                 "output_audio_codec": "wav",
             }
             wav, _ = sarvam.tts(body)
-            clips.append(wav)
-        return clips[0] if len(clips) == 1 else join_wavs(clips, gap_ms=220)
+            # Acoustic QA: catch sustained sibilance hiss ('ssssshhhhh') or stretched duration and auto-heal!
+            artifacts = detect_audio_artifacts(wav, p)
+            if artifacts:
+                qa_meta["audio_retried"] = True
+                clean_body = dict(body)
+                clean_body["text"] = p  # drop emotion/sound tag
+                clean_body["pitch"] = 0.0
+                clean_body["pace"] = max(0.95, min(1.02, clean_body["pace"]))
+                try:
+                    wav2, _ = sarvam.tts(clean_body)
+                    if len(detect_audio_artifacts(wav2, p)) < len(artifacts):
+                        wav = wav2
+                except Exception:
+                    pass
+            sub_clips.append(wav)
+        return sub_clips[0] if len(sub_clips) == 1 else join_wavs(sub_clips, gap_ms=140)
 
-    used_speaker = prof["speaker"]
+    def _synth_with_speaker(speaker_id: str, use_model: str | None = None) -> bytes:
+        m_id = use_model or model
+        clips = []
+        for i, bt in enumerate(beat_texts):
+            arc = chill_arcs[min(i, len(chill_arcs) - 1)] if vibe_mode == "chill" else pros
+            clips.append(_synth_beat(bt, speaker_id, m_id, arc))
+        gap = 115 if vibe_mode == "chill" else 200
+        return clips[0] if len(clips) == 1 else join_wavs(clips, gap_ms=gap)
+
+    used_speaker = target_speaker
     wav_bytes = None
     for cand_speaker, cand_model in (
-        (prof["speaker"], model),
+        (target_speaker, model),
         (prof["fallback_speaker"], model),
         ("aparna_en_companion", "bulbul:v4-flash"),
     ):
@@ -656,6 +712,7 @@ def _generate_read_lang(
     peaks, duration = _wav_peaks_and_duration(wav_bytes, bins=200)
     result = {
         "lang": lang,
+        "vibe": vibe_mode,
         "name": prof["name"],
         "native_label": prof["native_label"],
         "voice": used_speaker,
@@ -666,7 +723,7 @@ def _generate_read_lang(
         "prosody": {
             "pace": pros["pace"],
             "pitch": pros["pitch"],
-            "emotion": pros["tag"] or "neutral",
+            "emotion": "chill-3beat" if vibe_mode == "chill" else (pros["tag"] or "neutral"),
         },
         "qa": qa_meta,
     }
@@ -1199,6 +1256,7 @@ class Handler(SimpleHTTPRequestHandler):
                 lang = field(body, "lang", 16)
                 certainty = field(body, "certainty_level", 24, False) or None
                 calm = body.get("calm") is True
+                vibe = field(body, "vibe", 16, False) or "classic"
                 if lang not in SUPPORTED_READ_LANGS:
                     raise ValueError("lang")
             except (ValueError, KeyError, TypeError):
@@ -1206,7 +1264,7 @@ class Handler(SimpleHTTPRequestHandler):
             if not allowed(self._client_id()):
                 return self.reply(429, {"error": "Limit reached for now. The paper still plays."})
             try:
-                return self.reply(200, _generate_read_lang(title, section, text, lang, certainty, calm))
+                return self.reply(200, _generate_read_lang(title, section, text, lang, certainty, calm, vibe))
             except (Exception, SystemExit) as e:
                 print(f"/api/read-lang failed: {type(e).__name__}", flush=True)
                 return self.reply(502, {"error": "Could not generate audio in that language right now."})

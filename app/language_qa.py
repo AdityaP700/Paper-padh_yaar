@@ -8,8 +8,10 @@ Three layers using Sarvam's own tools + deterministic linguistic rules:
 
 from __future__ import annotations
 
+import array as _array
 import difflib
 import io
+import math
 import re
 import unicodedata
 import wave
@@ -176,3 +178,69 @@ def verify_audio_roundtrip(expected_text: str, wav_bytes: bytes, lang: str = "en
         "missing_terms": missing_terms,
         "passed": passed,
     }
+
+
+def detect_audio_artifacts(wav_bytes: bytes, text: str = "") -> list[str]:
+    """5ms acoustic QA on PCM WAV bytes to catch TTS glitches before a user ever hears them:
+      1. Sustained sibilance/hiss stretch (e.g. 'ssssssssshhhhhh' > 450ms high-ZCR window).
+      2. Abnormally stretched pacing (> 0.155 sec/char on >= 35-char lines).
+      3. Long dead-air dropout (> 2.2s continuous silence inside a single beat).
+    """
+    issues: list[str] = []
+    try:
+        with wave.open(io.BytesIO(wav_bytes), "rb") as w:
+            rate = w.getframerate() or 22050
+            sw = w.getsampwidth()
+            nch = w.getnchannels() or 1
+            nframes = w.getnframes()
+            raw = w.readframes(nframes)
+    except Exception:
+        return ["invalid_wav"]
+
+    dur = nframes / float(rate)
+    if dur < 0.25 or sw != 2 or not raw:
+        return ["empty_or_short_audio"]
+
+    clean_len = len(re.sub(r"<[^>]*>|\[[^\]]*\]", "", text or "").strip())
+    if clean_len >= 35 and (dur / clean_len) > 0.155:
+        issues.append(f"stretched_duration ({dur:.1f}s for {clean_len} chars)")
+
+    samples = _array.array("h")
+    samples.frombytes(raw)
+    if nch > 1:
+        samples = samples[::nch]
+
+    win = max(1, int(rate * 0.05))  # 50ms analysis frames
+    hiss_run = 0
+    max_hiss_run = 0
+    silence_run = 0
+    max_silence_run = 0
+    started = False
+
+    for i in range(0, len(samples) - win, win):
+        frame = samples[i : i + win]
+        rms = math.sqrt(sum(s * s for s in frame) / win) / 32768.0
+        if rms > 0.012:
+            started = True
+            silence_run = 0
+            # Zero-crossing rate (high ZCR = sibilance/hiss 's'/'sh'/noise)
+            zc = sum(1 for j in range(1, win) if (frame[j - 1] >= 0) != (frame[j] >= 0)) / float(win)
+            if zc > 0.26 and rms > 0.018:
+                hiss_run += 1
+                if hiss_run > max_hiss_run:
+                    max_hiss_run = hiss_run
+            else:
+                hiss_run = 0
+        else:
+            hiss_run = 0
+            if started:
+                silence_run += 1
+                if silence_run > max_silence_run:
+                    max_silence_run = silence_run
+
+    if max_hiss_run * 50 >= 450:
+        issues.append(f"sustained_hiss ({max_hiss_run * 50}ms)")
+    if max_silence_run * 50 >= 2200:
+        issues.append(f"dead_air_gap ({max_silence_run * 50}ms)")
+    return issues
+

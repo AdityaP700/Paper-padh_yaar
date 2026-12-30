@@ -96,6 +96,7 @@ const READ_LANGS = [
 ] as const;
 
 type ReadLangCode = (typeof READ_LANGS)[number]["code"];
+type ReadVibe = "classic" | "chill";
 
 type LangClipEntry = {
   text: string;
@@ -103,6 +104,7 @@ type LangClipEntry = {
   peaks: number[];
   duration: number;
   voice: string;
+  vibe?: ReadVibe;
   prosody?: { pace?: number; pitch?: number; emotion?: string };
 };
 
@@ -115,6 +117,10 @@ type RegionHint = {
 
 function isReadLangCode(value: unknown): value is ReadLangCode {
   return value === "en-IN" || value === "ta-IN" || value === "bn-IN" || value === "te-IN";
+}
+
+function isReadVibe(value: unknown): value is ReadVibe {
+  return value === "classic" || value === "chill";
 }
 
 const SHORTCUT_ITEMS: { keys: string; label: string }[] = [
@@ -271,11 +277,13 @@ function ReaderPageInner() {
 
   // Multilingual paper reading & region auto-detection state
   const [readLang, setReadLang] = useState<ReadLangCode>("en-IN");
+  const [vibe, setVibe] = useState<ReadVibe>("classic");
   const [langLoading, setLangLoading] = useState(false);
   const [langError, setLangError] = useState("");
   const [activeLangClip, setActiveLangClip] = useState<LangClipEntry | null>(null);
   const [regionHint, setRegionHint] = useState<RegionHint | null>(null);
   const readLangRef = useRef<ReadLangCode>(readLang);
+  const vibeRef = useRef<ReadVibe>(vibe);
   const activeLangClipRef = useRef<LangClipEntry | null>(activeLangClip);
   const langCacheRef = useRef<Record<string, LangClipEntry>>({});
   const inFlightLangRef = useRef<Record<string, Promise<LangClipEntry>>>({});
@@ -310,6 +318,7 @@ function ReaderPageInner() {
   const activeIdeaBtnRef = useRef<HTMLButtonElement | null>(null);
 
   readLangRef.current = readLang;
+  vibeRef.current = vibe;
   activeLangClipRef.current = activeLangClip;
   speedRef.current = speed;
   calmRef.current = calm;
@@ -533,7 +542,7 @@ function ReaderPageInner() {
 
   const currentPiece = paper?.pieces[idx] ?? null;
 
-  // Restore saved reading language & run privacy-safe region detection once on mount
+  // Restore saved reading language & vibe, and run privacy-safe region detection once on mount
   useEffect(() => {
     let savedLang: string | null = null;
     try {
@@ -542,6 +551,10 @@ function ReaderPageInner() {
         if (isReadLangCode(savedLang)) {
           setReadLang(savedLang);
           setPodcastLang(savedLang);
+        }
+        const savedVibe = window.localStorage.getItem("ppy:vibe");
+        if (isReadVibe(savedVibe)) {
+          setVibe(savedVibe);
         }
       }
     } catch {
@@ -585,9 +598,10 @@ function ReaderPageInner() {
       targetPaper: PaperData,
       targetPiece: Piece,
       lang: ReadLangCode,
-      isCalm: boolean
+      isCalm: boolean,
+      targetVibe: ReadVibe
     ): Promise<LangClipEntry> => {
-      const key = `${targetPaper.id}:${targetPiece.id}:${lang}:${isCalm ? "calm" : "std"}`;
+      const key = `${targetPaper.id}:${targetPiece.id}:${lang}:${targetVibe}:${isCalm ? "calm" : "std"}`;
       const cached = langCacheRef.current[key];
       if (cached) return cached;
 
@@ -603,6 +617,7 @@ function ReaderPageInner() {
             section: targetPiece.section,
             text: targetPiece.text,
             lang,
+            vibe: targetVibe,
             certainty_level: targetPiece.certainty?.level || "",
             calm: isCalm,
           }),
@@ -628,6 +643,7 @@ function ReaderPageInner() {
         const text =
           typeof data.text === "string" && data.text.trim() ? data.text.trim() : targetPiece.text;
         const voice = typeof data.voice === "string" ? data.voice.trim() : "";
+        const resolvedVibe: ReadVibe = isReadVibe(data.vibe) ? data.vibe : targetVibe;
         const prosody =
           data.prosody && typeof data.prosody === "object"
             ? {
@@ -638,7 +654,15 @@ function ReaderPageInner() {
               }
             : undefined;
 
-        const entry: LangClipEntry = { text, audio, peaks, duration: dur, voice, prosody };
+        const entry: LangClipEntry = {
+          text,
+          audio,
+          peaks,
+          duration: dur,
+          voice,
+          vibe: resolvedVibe,
+          prosody,
+        };
         langCacheRef.current[key] = entry;
         return entry;
       })();
@@ -657,7 +681,7 @@ function ReaderPageInner() {
   useEffect(() => {
     const clip = activeClip || currentPiece;
     if (!clip) return;
-    if (!activeClip && readLang !== "en-IN" && !langError) return;
+    if (!activeClip && (readLang !== "en-IN" || vibe === "chill") && !langError) return;
     const audioKey = (calm && clip.calm) || clip.audio || "";
     const isDirect =
       audioKey.startsWith("data:") ||
@@ -676,7 +700,7 @@ function ReaderPageInner() {
     } else {
       setClipPeaks([]);
     }
-  }, [currentPiece, activeClip, calm, base, peaksData, readLang, langError]);
+  }, [currentPiece, activeClip, calm, base, peaksData, readLang, vibe, langError]);
 
   const playClip = useCallback(
     (
@@ -955,10 +979,10 @@ function ReaderPageInner() {
     [paper, announce, startQuiz, finishOrRematch]
   );
 
-  // Sync localized text, peaks, duration & audio whenever readLang, piece, or calm changes
+  // Sync localized text, peaks, duration & audio whenever readLang, vibe, piece, or calm changes
   useEffect(() => {
     if (activeClip) return;
-    if (readLang === "en-IN") {
+    if (readLang === "en-IN" && vibe === "classic") {
       langReqRef.current += 1;
       setActiveLangClip(null);
       setLangLoading(false);
@@ -975,7 +999,7 @@ function ReaderPageInner() {
     }
     if (!paper || !currentPiece) return;
 
-    const key = `${paper.id}:${currentPiece.id}:${readLang}:${calm ? "calm" : "std"}`;
+    const key = `${paper.id}:${currentPiece.id}:${readLang}:${vibe}:${calm ? "calm" : "std"}`;
     const cached = langCacheRef.current[key];
     if (cached) {
       langReqRef.current += 1;
@@ -1010,7 +1034,7 @@ function ReaderPageInner() {
     setLangLoading(true);
     setLangError("");
 
-    fetchLocalizedClip(paper, pieceAtStart, readLang, calm)
+    fetchLocalizedClip(paper, pieceAtStart, readLang, calm, vibe)
       .then((entry) => {
         if (langReqRef.current !== reqId) return;
         setActiveLangClip(entry);
@@ -1051,7 +1075,7 @@ function ReaderPageInner() {
           });
         }
       });
-  }, [paper, currentPiece, idx, readLang, calm, activeClip, stopAllAudio, fetchLocalizedClip, playClip, handleMainChapterEnded]);
+  }, [paper, currentPiece, idx, readLang, vibe, calm, activeClip, stopAllAudio, fetchLocalizedClip, playClip, handleMainChapterEnded]);
 
   const handleSelectReadLang = useCallback(
     (code: ReadLangCode) => {
@@ -1076,6 +1100,29 @@ function ReaderPageInner() {
     },
     [playing, stopAllAudio, announce]
   );
+
+  const handleToggleVibe = useCallback(() => {
+    const next: ReadVibe = vibeRef.current === "chill" ? "classic" : "chill";
+    try {
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem("ppy:vibe", next);
+      }
+    } catch {
+      // ignore storage errors
+    }
+    setLangError("");
+    const wasPlaying = playing || Boolean(audioRef.current && !audioRef.current.paused);
+    stopAllAudio();
+    setCurrentTime(0);
+    autoPlayAfterLangRef.current = wasPlaying;
+    setVibe(next);
+    playToggleTone(next === "chill", !calmRef.current && readSfxEnabled());
+    showToast(
+      next === "chill"
+        ? "Simran Chill mode ON — 3-beat nonchalant delivery"
+        : "Classic mode ON — standard narration"
+    );
+  }, [playing, stopAllAudio, showToast]);
 
   const dismissRegionHint = useCallback(() => {
     setRegionHint(null);
@@ -1146,12 +1193,19 @@ function ReaderPageInner() {
 
       let finishedClip = false;
       const targetLang = readLangRef.current;
-      if (targetLang !== "en-IN") {
+      const targetVibe = vibeRef.current;
+      if (targetLang !== "en-IN" || targetVibe === "chill") {
         const goToToken = playTokenRef.current;
         try {
           setLangLoading(true);
           setLangError("");
-          const entry = await fetchLocalizedClip(paper, candidate, targetLang, calmRef.current);
+          const entry = await fetchLocalizedClip(
+            paper,
+            candidate,
+            targetLang,
+            calmRef.current,
+            targetVibe
+          );
           if (playTokenRef.current !== goToToken) return;
           setActiveLangClip(entry);
           setLangLoading(false);
@@ -1281,7 +1335,9 @@ function ReaderPageInner() {
     if (!currentPiece || audioFailed || langLoading) return;
     const isMainChapter = !activeClip;
     const localized =
-      isMainChapter && readLangRef.current !== "en-IN" ? activeLangClipRef.current : null;
+      isMainChapter && (readLangRef.current !== "en-IN" || vibeRef.current === "chill")
+        ? activeLangClipRef.current
+        : null;
     const clipToPlay: ClipRef = localized
       ? { text: localized.text, audio: localized.audio }
       : activeClip || currentPiece;
@@ -2194,7 +2250,7 @@ function ReaderPageInner() {
 
   const displayedText = activeClip
     ? activeClip.text
-    : readLang !== "en-IN" && activeLangClip
+    : (readLang !== "en-IN" || vibe === "chill") && activeLangClip
     ? activeLangClip.text
     : currentPiece?.text || "";
   const activeLangMeta = READ_LANGS.find((l) => l.code === readLang) || READ_LANGS[0];
@@ -2527,7 +2583,7 @@ function ReaderPageInner() {
 
                 <div
                   role="group"
-                  aria-label="Reading language"
+                  aria-label="Reading language and voice style"
                   className="inline-flex flex-wrap items-center gap-1.5"
                 >
                   {READ_LANGS.map((lang) => {
@@ -2549,6 +2605,25 @@ function ReaderPageInner() {
                       </button>
                     );
                   })}
+                  <button
+                    type="button"
+                    aria-pressed={vibe === "chill"}
+                    data-speak="Toggle Simran chill nonchalant voice mode"
+                    onClick={handleToggleVibe}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border-[1.5px] border-[#09090b] text-[11px] font-semibold leading-snug cursor-pointer transition-colors ${
+                      vibe === "chill"
+                        ? "bg-[#09090b] text-[#fdf9ef]"
+                        : "bg-[#fdf9ef] text-[#09090b] hover:bg-white"
+                    }`}
+                  >
+                    {vibe === "chill" && (
+                      <span
+                        aria-hidden="true"
+                        className="w-[6px] h-[6px] rounded-full bg-[#ffe083] shrink-0"
+                      />
+                    )}
+                    <span>Chill · Simran</span>
+                  </button>
                 </div>
               </div>
 
@@ -2593,7 +2668,11 @@ function ReaderPageInner() {
                     className="inline-block w-2 h-2 rounded-full bg-[#09090b] motion-safe:animate-pulse shrink-0"
                     aria-hidden="true"
                   />
-                  <span>Adapting to {activeLangMeta.label} with native prosody &amp; stress…</span>
+                  <span>
+                    {vibe === "chill" && readLang === "en-IN"
+                      ? "Tuning Simran's 3-beat nonchalant delivery…"
+                      : `Adapting to ${activeLangMeta.label} with native prosody & stress…`}
+                  </span>
                 </p>
               )}
 
@@ -2607,7 +2686,10 @@ function ReaderPageInner() {
                   <span>{langError}</span>
                   <button
                     type="button"
-                    onClick={() => handleSelectReadLang("en-IN")}
+                    onClick={() => {
+                      if (vibeRef.current === "chill") handleToggleVibe();
+                      if (readLangRef.current !== "en-IN") handleSelectReadLang("en-IN");
+                    }}
                     className="bg-[#09090b] text-[#fdf9ef] border-0 px-2.5 py-0.5 rounded-full font-semibold cursor-pointer text-[11px]"
                   >
                     Use Hinglish
@@ -2615,11 +2697,13 @@ function ReaderPageInner() {
                 </div>
               )}
 
-              {!langLoading && !langError && readLang !== "en-IN" && activeLangClip && (
+              {!langLoading && !langError && (readLang !== "en-IN" || vibe === "chill") && activeLangClip && (
                 <p className="mt-2 mb-0 text-[11px] text-[#55555c] tabular-nums">
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-[#09090b]/25 bg-white text-[#09090b]/80">
                     <span>
-                      {(activeLangClip.voice || activeLangMeta.name).replace(/aparna/gi, "Aarya")}
+                      {activeLangClip.voice?.toLowerCase().includes("simran")
+                        ? "Simran · 3-beat chill"
+                        : (activeLangClip.voice || activeLangMeta.name).replace(/aparna/gi, "Aarya")}
                     </span>
                     {typeof activeLangClip.prosody?.pace === "number" && (
                       <>
@@ -2760,12 +2844,22 @@ function ReaderPageInner() {
                     ))}
                   </span>
                   <span className="text-[12.5px] font-semibold truncate">
-                    {readLang === "ta-IN" && !langError
-                      ? "Gokul · தமிழ் narrator"
+                    {!langError &&
+                    ((vibe === "chill" && readLang === "en-IN") ||
+                      Boolean(activeLangClip?.voice?.toLowerCase().includes("simran")))
+                      ? "Simran · Chill Hinglish host"
+                      : readLang === "ta-IN" && !langError
+                      ? vibe === "chill"
+                        ? "Gokul · தமிழ் narrator · Chill"
+                        : "Gokul · தமிழ் narrator"
                       : readLang === "te-IN" && !langError
-                      ? "Kavitha · తెలుగు narrator"
+                      ? vibe === "chill"
+                        ? "Kavitha · తెలుగు narrator · Chill"
+                        : "Kavitha · తెలుగు narrator"
                       : readLang === "bn-IN" && !langError
-                      ? "Aarya · বাংলা narrator"
+                      ? vibe === "chill"
+                        ? "Aarya · বাংলা narrator · Chill"
+                        : "Aarya · বাংলা narrator"
                       : playing
                       ? "Aarya · Speaking warmly"
                       : "Aarya · Warm Hinglish narrator"}
