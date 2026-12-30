@@ -3,9 +3,13 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
 const STORAGE_KEY = "ppy:voice_hover";
+const READ_LANG_KEY = "ppy:read_lang";
 const INTERACTIVE_SELECTOR = 'button, a, input, [role="button"], [data-speak]';
 
 let spatialCtx: AudioContext | null = null;
+const guideVoiceCache = new Map<string, string>();
+
+type VoiceEngine = "sarvam" | "fallback";
 
 function getSpatialCtx(): AudioContext | null {
   if (typeof window === "undefined") return null;
@@ -47,13 +51,14 @@ function playSpatialTick(pan: number, freq: number): void {
   osc.stop(t + 0.055);
 }
 
-function speakText(text: string, rate = 1.08): void {
+function speakBrowserFallback(text: string, rate = 1.08): void {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
   const clean = text.replace(/\s+/g, " ").trim();
   if (!clean) return;
   try {
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(clean);
+    utter.lang = "en-IN";
     utter.rate = rate;
     window.speechSynthesis.speak(utter);
   } catch {
@@ -61,33 +66,154 @@ function speakText(text: string, rate = 1.08): void {
   }
 }
 
+function readPreferredLang(): string {
+  if (typeof window === "undefined") return "en-IN";
+  try {
+    return window.localStorage.getItem(READ_LANG_KEY) || "en-IN";
+  } catch {
+    return "en-IN";
+  }
+}
+
 export function VoiceHoverProvider() {
   const [voiceGuide, setVoiceGuide] = useState(false);
+  const [voiceEngine, setVoiceEngine] = useState<VoiceEngine>("sarvam");
   const lastElRef = useRef<HTMLElement | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const guideAudioRef = useRef<HTMLAudioElement | null>(null);
 
-  const setEnabled = useCallback((next: boolean, announce = true) => {
-    setVoiceGuide(next);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, next ? "1" : "0");
-    } catch {
-      // ignore storage errors
+  const stopGuideSpeech = useCallback(() => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
     }
-    window.dispatchEvent(
-      new CustomEvent("ppy:voice-guide-changed", { detail: { enabled: next } })
-    );
-    if (!announce) return;
-    if (next) {
-      playSpatialTick(0, 480);
-      speakText("Voice Guide on. Move cursor or press Tab to hear layout in stereo.");
-    } else if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    if (guideAudioRef.current) {
+      try {
+        guideAudioRef.current.pause();
+        guideAudioRef.current.currentTime = 0;
+      } catch {
+        // ignore audio reset errors
+      }
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore speechSynthesis errors
+      }
+    }
+  }, []);
+
+  const playCachedOrDataUrl = useCallback((dataUrl: string, fallbackText: string) => {
+    if (typeof window === "undefined") return;
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
       try {
         window.speechSynthesis.cancel();
       } catch {
         // ignore
       }
     }
+    if (!guideAudioRef.current) {
+      guideAudioRef.current = new Audio();
+    }
+    const audioEl = guideAudioRef.current;
+    try {
+      audioEl.pause();
+      audioEl.currentTime = 0;
+    } catch {
+      // ignore
+    }
+    audioEl.src = dataUrl;
+    audioEl.play().catch(() => {
+      setVoiceEngine("fallback");
+      speakBrowserFallback(fallbackText);
+    });
   }, []);
+
+  const speakGuide = useCallback(
+    async (rawText: string) => {
+      const clean = rawText.replace(/\s+/g, " ").trim().slice(0, 120);
+      if (!clean) return;
+
+      const lang = readPreferredLang();
+      const cacheKey = `${lang}::${clean}`;
+
+      if (abortRef.current) {
+        abortRef.current.abort();
+        abortRef.current = null;
+      }
+
+      const cached = guideVoiceCache.get(cacheKey);
+      if (cached) {
+        setVoiceEngine("sarvam");
+        playCachedOrDataUrl(cached, clean);
+        return;
+      }
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      try {
+        const res = await fetch("/api/guide-voice", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: clean, lang }),
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          throw new Error(`guide-voice ${res.status}`);
+        }
+        const data = (await res.json()) as { audio?: string };
+        const rawAudio = typeof data.audio === "string" ? data.audio.trim() : "";
+        if (!rawAudio) {
+          throw new Error("empty audio");
+        }
+        const dataUrl = rawAudio.startsWith("data:")
+          ? rawAudio
+          : `data:audio/wav;base64,${rawAudio}`;
+        guideVoiceCache.set(cacheKey, dataUrl);
+        if (controller.signal.aborted) return;
+        setVoiceEngine("sarvam");
+        playCachedOrDataUrl(dataUrl, clean);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (controller.signal.aborted) return;
+        setVoiceEngine("fallback");
+        speakBrowserFallback(clean);
+      } finally {
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+        }
+      }
+    },
+    [playCachedOrDataUrl]
+  );
+
+  const setEnabled = useCallback(
+    (next: boolean, announce = true) => {
+      setVoiceGuide(next);
+      try {
+        window.localStorage.setItem(STORAGE_KEY, next ? "1" : "0");
+      } catch {
+        // ignore storage errors
+      }
+      window.dispatchEvent(
+        new CustomEvent("ppy:voice-guide-changed", { detail: { enabled: next } })
+      );
+      if (!announce) {
+        if (!next) stopGuideSpeech();
+        return;
+      }
+      if (next) {
+        playSpatialTick(0, 480);
+        void speakGuide("Voice Guide on. Move cursor or press Tab to hear layout in stereo.");
+      } else {
+        stopGuideSpeech();
+      }
+    },
+    [speakGuide, stopGuideSpeech]
+  );
 
   // Hydrate from localStorage on mount
   useEffect(() => {
@@ -117,13 +243,9 @@ export function VoiceHoverProvider() {
         );
         if (next) {
           playSpatialTick(0, 480);
-          speakText("Voice Guide on. Move cursor or press Tab to hear layout in stereo.");
-        } else if ("speechSynthesis" in window) {
-          try {
-            window.speechSynthesis.cancel();
-          } catch {
-            // ignore
-          }
+          void speakGuide("Voice Guide on. Move cursor or press Tab to hear layout in stereo.");
+        } else {
+          stopGuideSpeech();
         }
         return next;
       });
@@ -145,9 +267,9 @@ export function VoiceHoverProvider() {
       window.removeEventListener("ppy:toggle-voice-guide", onCustomToggle);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, []);
+  }, [speakGuide, stopGuideSpeech]);
 
-  // Explore-by-hover + keyboard focus spatial audio & speech when ON
+  // Explore-by-hover + keyboard focus spatial audio & Sarvam speech when ON
   useEffect(() => {
     if (!voiceGuide) {
       lastElRef.current = null;
@@ -155,6 +277,7 @@ export function VoiceHoverProvider() {
         clearTimeout(debounceRef.current);
         debounceRef.current = null;
       }
+      stopGuideSpeech();
       return;
     }
 
@@ -168,8 +291,14 @@ export function VoiceHoverProvider() {
       const label =
         el.getAttribute("data-speak") ||
         el.getAttribute("aria-label") ||
-        (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 90);
+        (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 120);
       if (!label) return;
+
+      // Abort any in-flight request as soon as cursor moves to a new element
+      if (abortRef.current) {
+        abortRef.current.abort();
+        abortRef.current = null;
+      }
 
       const rect = el.getBoundingClientRect();
       const vw = Math.max(1, window.innerWidth);
@@ -184,8 +313,8 @@ export function VoiceHoverProvider() {
 
       if (debounceRef.current) clearTimeout(debounceRef.current);
       debounceRef.current = setTimeout(() => {
-        speakText(label, 1.08);
-      }, 120);
+        void speakGuide(label);
+      }, 260);
     };
 
     document.addEventListener("pointerover", handleInspect, true);
@@ -197,8 +326,9 @@ export function VoiceHoverProvider() {
         clearTimeout(debounceRef.current);
         debounceRef.current = null;
       }
+      stopGuideSpeech();
     };
-  }, [voiceGuide]);
+  }, [voiceGuide, speakGuide, stopGuideSpeech]);
 
   const skipToMain = useCallback(() => {
     const target =
@@ -243,15 +373,27 @@ export function VoiceHoverProvider() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-4 left-4 z-50 inline-flex items-center gap-2.5 px-3.5 py-2 rounded-full bg-[#09090b] text-[#fdf9ef] border-[1.5px] border-[#09090b] text-[12px] font-medium max-w-[calc(100vw-2rem)]"
-          style={{ boxShadow: "0 6px 16px rgba(9, 9, 11, 0.2)" }}
+          className="fixed bottom-4 left-4 z-50 inline-flex flex-wrap items-center gap-2 px-3.5 py-2 rounded-full bg-[#09090b] text-[#fdf9ef] border-[1.5px] border-[#09090b] text-[12px] font-medium max-w-[calc(100vw-2rem)]"
+          style={{ boxShadow: "0 4px 0 #09090b" }}
         >
           <span
             aria-hidden="true"
-            className="w-2 h-2 rounded-full bg-[#d5ee84] shrink-0"
+            className="w-2 h-2 rounded-full shrink-0"
+            style={{ backgroundColor: voiceEngine === "sarvam" ? "#d5ee84" : "#ffe083" }}
           />
           <span className="truncate">
-            Voice Guide ON · Move cursor or Tab to hear layout (V)
+            Voice Guide ON · Move cursor or Tab (V)
+          </span>
+          <span
+            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-[#fdf9ef]/30 text-[10.5px] font-semibold shrink-0"
+            style={{ color: voiceEngine === "sarvam" ? "#d5ee84" : "#ffe083" }}
+          >
+            <span
+              aria-hidden="true"
+              className="w-1.5 h-1.5 rounded-full shrink-0"
+              style={{ backgroundColor: voiceEngine === "sarvam" ? "#d5ee84" : "#ffe083" }}
+            />
+            {voiceEngine === "sarvam" ? "Sarvam Voice" : "English fallback"}
           </span>
           <button
             type="button"

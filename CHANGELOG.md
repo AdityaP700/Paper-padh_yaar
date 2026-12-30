@@ -3,6 +3,7 @@
 Newest first. One line per change: date, who (Antigravity, Claude Code or person), what, why.
 
 ## 2026-12-30
+- Antigravity: upgraded Stereo Voice Guide to use Sarvam TTS (`POST /api/guide-voice` cached on disk + browser memory, graceful English browser fallback with transparent `Sarvam Voice` / `English fallback` badge), built 3Blue1Brown / Manim-style animated SVG Concept Flashcards (`ConceptFlashcard.tsx` — 6 animated 3-step diagrams including Scaled Dot-Product Attention, Multi-Head Attention, LoRA `W + B·A`, Chain-of-Thought, BLEU Discovery, and dynamic Claim & Evidence Gauge, `F` key), and added a Living Companion Voice Bar (5-bar ink equalizer + localized narrator identity) + transparent English fallback pill in `frontend/src/app/read/page.tsx`.
 - Antigravity: expanded full paper reading to Tamil (`ta-IN`, `gokul_ta_narration`), Bengali (`bn-IN`, `aparna_en_companion`), and Telugu (`te-IN`, `kavitha_te_narration`) with per-language pace/pitch/emotion/syllable-stress profiles (`app/languages.py`), native Unicode script validation in `app/speakable.py`, privacy-safe region-to-language detection (`GET /api/region-lang`, no raw IPs stored), live cached chapter narration with 200-bin peaks (`POST /api/read-lang`), and the `Hinglish · தமிழ் · বাংলা · తెలుగు` switcher + region suggestion chip in `frontend/src/app/read/page.tsx`.
 
 ## 2026-12-29

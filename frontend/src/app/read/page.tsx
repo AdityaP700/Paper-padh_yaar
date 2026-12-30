@@ -4,6 +4,7 @@ import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Header } from "@/components/Header";
+import { ConceptFlashcard } from "@/components/ConceptFlashcard";
 import { RoughIcon, RoughIconName } from "@/components/RoughIcons";
 import { Waveform } from "@/components/Waveform";
 import {
@@ -106,6 +107,7 @@ const SHORTCUT_ITEMS: { keys: string; label: string }[] = [
   { keys: "1 / 2 / 3", label: "Pakka ya kachcha" },
   { keys: "S", label: "Samjha nahi" },
   { keys: "A", label: "Ask a doubt" },
+  { keys: "F", label: "Visual Flashcard" },
   { keys: "M", label: "Speak a doubt via Saaras" },
   { keys: "G", label: "Audio guide" },
   { keys: "C", label: "Calm mode" },
@@ -221,6 +223,7 @@ function ReaderPageInner() {
   const [micRecording, setMicRecording] = useState(false);
   const [micBusy, setMicBusy] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [flashcardOpen, setFlashcardOpen] = useState(false);
   const [tourStep, setTourStep] = useState<number | null>(null);
   const [toastMsg, setToastMsg] = useState("");
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -642,7 +645,7 @@ function ReaderPageInner() {
   useEffect(() => {
     const clip = activeClip || currentPiece;
     if (!clip) return;
-    if (!activeClip && readLang !== "en-IN") return;
+    if (!activeClip && readLang !== "en-IN" && !langError) return;
     const audioKey = (calm && clip.calm) || clip.audio || "";
     const isDirect =
       audioKey.startsWith("data:") ||
@@ -661,7 +664,7 @@ function ReaderPageInner() {
     } else {
       setClipPeaks([]);
     }
-  }, [currentPiece, activeClip, calm, base, peaksData, readLang]);
+  }, [currentPiece, activeClip, calm, base, peaksData, readLang, langError]);
 
   const playClip = useCallback(
     (
@@ -828,16 +831,15 @@ function ReaderPageInner() {
           playClip({ text: entry.text, audio: entry.audio }, 0, entry.peaks, entry.duration);
         }
       })
-      .catch((err) => {
+      .catch(() => {
         if (langReqRef.current !== reqId) return;
+        const shouldAutoPlay = autoPlayAfterLangRef.current;
         autoPlayAfterLangRef.current = false;
         setLangLoading(false);
-        const langMeta = READ_LANGS.find((l) => l.code === readLang);
-        setLangError(
-          err instanceof Error && err.message
-            ? err.message
-            : `Could not adapt to ${langMeta?.label || readLang} right now. Connect the local Python server or switch to Hinglish.`
-        );
+        setLangError("Live Sarvam voice unavailable — defaulting cleanly to English/Hinglish");
+        if (shouldAutoPlay && currentPiece) {
+          playClip(currentPiece, 0);
+        }
       });
   }, [paper, currentPiece, readLang, calm, activeClip, stopAudio, fetchLocalizedClip, playClip]);
 
@@ -989,16 +991,11 @@ function ReaderPageInner() {
             entry.peaks,
             entry.duration
           );
-        } catch (err) {
+        } catch {
           if (runRef.current !== goToRun) return;
           setLangLoading(false);
-          const langMeta = READ_LANGS.find((l) => l.code === targetLang);
-          setLangError(
-            err instanceof Error && err.message
-              ? err.message
-              : `Could not adapt to ${langMeta?.label || targetLang} right now.`
-          );
-          return;
+          setLangError("Live Sarvam voice unavailable — defaulting cleanly to English/Hinglish");
+          finishedClip = await playClip(candidate, savedTime);
         }
       } else {
         finishedClip = await playClip(candidate, savedTime);
@@ -1896,6 +1893,11 @@ function ReaderPageInner() {
       const typing = tag === "INPUT" || tag === "TEXTAREA";
 
       if (e.key === "Escape") {
+        if (flashcardOpen) {
+          e.preventDefault();
+          setFlashcardOpen(false);
+          return;
+        }
         if (shortcutsOpen) {
           e.preventDefault();
           setShortcutsOpen(false);
@@ -1977,21 +1979,18 @@ function ReaderPageInner() {
       else if (k === "c") { e.preventDefault(); toggleCalm(); }
       else if (k === "f") {
         e.preventDefault();
-        const qs = new URLSearchParams();
-        if (paperParam) qs.set("paper", paperParam);
-        else if (legacyMode === "full") qs.set("p", "full");
-        if (isLive) qs.set("live", "1");
-        qs.set("i", String(idx));
-        router.push(`/focus/?${qs.toString()}`);
+        setShortcutsOpen(false);
+        setDrawerMode(null);
+        setFlashcardOpen((prev) => !prev);
       } else if (k === "h") {
         e.preventDefault();
-        announce("Space play or pause. [ back 10 seconds. ] forward 10 seconds. ArrowLeft or P back. ArrowRight or N next. J next hard part. S samjha nahi. A ask a doubt. G audio guide. ? keyboard shortcuts. 1, 2, 3 guess pakka ya kachcha. C calm mode.");
+        announce("Space play or pause. [ back 10 seconds. ] forward 10 seconds. ArrowLeft or P back. ArrowRight or N next. J next hard part. S samjha nahi. A ask a doubt. F visual flashcard. G audio guide. ? keyboard shortcuts. 1, 2, 3 guess pakka ya kachcha. C calm mode.");
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
-    lettersOn, quizOpen, currentPiece, certaintyGuesses, idx, paperParam, legacyMode, isLive, router, tapOpen, drawerMode, shortcutsOpen, tourStep, closeTour,
+    lettersOn, quizOpen, currentPiece, certaintyGuesses, idx, tapOpen, drawerMode, shortcutsOpen, flashcardOpen, tourStep, closeTour,
     handleBack, handleForward, handlePlayPause, handleSeekBy, handleAnswer, handleCertaintyGuess, goTo, handleNextHard, handleAudioGuide, toggleMicRecording, toggleCalm, announce,
   ]);
 
@@ -2379,13 +2378,14 @@ function ReaderPageInner() {
                 <div
                   role="status"
                   aria-live="polite"
-                  className="mt-2.5 inline-flex flex-wrap items-center gap-2.5 px-3 py-1.5 rounded-[10px] border-[1.5px] border-[#09090b]/35 bg-white text-[12px] text-[#09090b]"
+                  className="mt-2.5 inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-full border-[1.5px] border-[#09090b] bg-[#ffe083] text-[12px] font-medium text-[#09090b]"
                 >
+                  <span aria-hidden="true" className="w-2 h-2 rounded-full bg-[#09090b] shrink-0" />
                   <span>{langError}</span>
                   <button
                     type="button"
                     onClick={() => handleSelectReadLang("en-IN")}
-                    className="bg-transparent border-0 p-0 underline font-semibold text-[#09090b] cursor-pointer text-[12px]"
+                    className="bg-[#09090b] text-[#fdf9ef] border-0 px-2.5 py-0.5 rounded-full font-semibold cursor-pointer text-[11px]"
                   >
                     Use Hinglish
                   </button>
@@ -2516,11 +2516,69 @@ function ReaderPageInner() {
                 </>
               )}
 
+              {/* Living Companion Voice Bar */}
+              <div
+                aria-label="Companion narrator status"
+                className="mt-6 mb-2.5 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-[12px] border-[1.5px] border-[#09090b] bg-[#fdf9ef] text-[#09090b]"
+              >
+                <div className="inline-flex items-center gap-2.5 min-w-0">
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex items-end gap-[2.5px] h-[14px] shrink-0"
+                  >
+                    {[0, 140, 280, 100, 220].map((delay, barIdx) => (
+                      <span
+                        key={barIdx}
+                        className={`pp-eq-bar ${playing ? "pp-eq-bar-live" : ""}`}
+                        style={{ animationDelay: `${delay}ms` }}
+                      />
+                    ))}
+                  </span>
+                  <span className="text-[12.5px] font-semibold truncate">
+                    {readLang === "ta-IN" && !langError
+                      ? "Gokul · தமிழ் narrator"
+                      : readLang === "te-IN" && !langError
+                      ? "Kavitha · తెలుగు narrator"
+                      : readLang === "bn-IN" && !langError
+                      ? "Aparna · বাংলা narrator"
+                      : playing
+                      ? "Aparna · Speaking warmly"
+                      : "Aparna · Warm Hinglish narrator"}
+                  </span>
+                </div>
+                <div className="inline-flex flex-wrap items-center gap-1.5 shrink-0">
+                  {currentPiece.mood && (
+                    <span className="px-2 py-0.5 rounded-full border border-[#09090b]/40 bg-white text-[10.5px] font-medium capitalize text-[#09090b]">
+                      {currentPiece.mood}
+                    </span>
+                  )}
+                  {currentPiece.certainty && (
+                    <span
+                      className="px-2 py-0.5 rounded-full border border-[#09090b] text-[10.5px] font-semibold text-[#09090b]"
+                      style={{
+                        backgroundColor:
+                          currentPiece.certainty.level === "pakka"
+                            ? "#d5ee84"
+                            : currentPiece.certainty.level === "lagta_hai"
+                            ? "#ffe083"
+                            : "#ffb7d3",
+                      }}
+                    >
+                      {currentPiece.certainty.level === "pakka"
+                        ? "Pakka"
+                        : currentPiece.certainty.level === "lagta_hai"
+                        ? "Lagta hai"
+                        : "Proof kahan"}
+                    </span>
+                  )}
+                </div>
+              </div>
+
               {/* ALWAYS-MOUNTED Waveform pill — never lost or reset when closing Line Tap */}
               <div
                 id="audio-player"
                 tabIndex={-1}
-                className={`pp-wave-pill mt-6 ${
+                className={`pp-wave-pill ${
                   tourStep === 1 ? "ring-2 ring-[#09090b] ring-offset-4 ring-offset-[#fdf9ef] rounded-[18px]" : ""
                 }`}
               >
@@ -2794,6 +2852,21 @@ function ReaderPageInner() {
                   className="px-5 py-2.5 rounded-[10px] bg-transparent text-[#09090b] pp-serif text-[16px] border-[1.5px] border-[#09090b] cursor-pointer"
                 >
                   2-Host Podcast
+                </button>
+                <button
+                  type="button"
+                  aria-expanded={flashcardOpen}
+                  data-speak="Open Visual Flashcard for this chapter"
+                  title="3B1B-style Visual Flashcard (F)"
+                  onClick={() => {
+                    setShortcutsOpen(false);
+                    setDrawerMode(null);
+                    setFlashcardOpen(true);
+                  }}
+                  className="px-5 py-2.5 rounded-[10px] bg-[#ffe083] text-[#09090b] pp-serif text-[16px] border-[1.5px] border-[#09090b] cursor-pointer hover:bg-[#d5ee84] transition-colors"
+                  style={{ boxShadow: "0 3px 0 #09090b" }}
+                >
+                  Visual Flashcard
                 </button>
               </div>
 
@@ -3299,6 +3372,18 @@ function ReaderPageInner() {
           </aside>
         </>
       )}
+
+      {/* 3B1B / Manim-Style Animated Visual Flashcard (F key) */}
+      <ConceptFlashcard
+        open={flashcardOpen}
+        onClose={() => setFlashcardOpen(false)}
+        paperId={paper?.id || paperKey}
+        paperTitle={paperTitle}
+        pieceId={currentPiece?.id || ""}
+        section={currentPiece?.section || ""}
+        text={displayedText}
+        certainty={currentPiece?.certainty}
+      />
 
       {/* Tactile Keyboard Shortcuts Cheat-Sheet overlay (? key) */}
       {shortcutsOpen && (

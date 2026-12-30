@@ -648,6 +648,58 @@ def _generate_read_lang(
     return result
 
 
+def _generate_guide_voice(text: str, lang: str = "en-IN") -> dict:
+    """Short Sarvam TTS clip for the blind-first Stereo Voice Guide, cached permanently by hash."""
+    clean = re.sub(r"[*_`#\[\]<>]", "", text).strip()[:140]
+    if not clean:
+        raise ValueError("empty guide text")
+    lang_code = lang if lang in SUPPORTED_READ_LANGS else "en-IN"
+    model = env("SARVAM_TTS_MODEL", "bulbul:v4-flash")
+    speaker = get_lang_profile(lang_code)["speaker"]
+    cache_key = hashlib.sha256(
+        json.dumps({"v": 1, "text": clean, "lang": lang_code, "model": model, "speaker": speaker}, sort_keys=True).encode()
+    ).hexdigest()[:20]
+    cache_dir = DATA / "_cache" / "guide"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    wav_path = cache_dir / f"{cache_key}.wav"
+    if wav_path.is_file():
+        return {
+            "audio": "data:audio/wav;base64," + base64.b64encode(wav_path.read_bytes()).decode("ascii"),
+            "voice": speaker,
+            "cached": True,
+        }
+
+    body = {
+        "text": clean,
+        "language_code": lang_code,
+        "model": model,
+        "speaker": speaker,
+        "pace": 1.08,
+        "pitch": 0.0,
+        "loudness": 0.95,
+        "enable_preprocessing": True,
+        "speech_sample_rate": 22050,
+        "output_audio_codec": "wav",
+    }
+    try:
+        wav_bytes, _ = sarvam.tts(body)
+    except Exception:
+        body["speaker"] = "aparna_en_companion"
+        body["language_code"] = "en-IN"
+        wav_bytes, _ = sarvam.tts(body)
+        speaker = "aparna_en_companion"
+
+    try:
+        wav_path.write_bytes(wav_bytes)
+    except OSError:
+        pass
+    return {
+        "audio": "data:audio/wav;base64," + base64.b64encode(wav_bytes).decode("ascii"),
+        "voice": speaker,
+        "cached": False,
+    }
+
+
 def _set_job(job_id: str, **updates):
     with jobs_lock:
         job = JOBS.get(job_id)
@@ -1120,6 +1172,22 @@ class Handler(SimpleHTTPRequestHandler):
             except (Exception, SystemExit) as e:
                 print(f"/api/read-lang failed: {type(e).__name__}", flush=True)
                 return self.reply(502, {"error": "Could not generate audio in that language right now."})
+        if route == "/api/guide-voice":
+            body = self._read_json_body(MAX_GUESS_BODY)
+            if body is None:
+                return
+            try:
+                text = field(body, "text", 140)
+                lang = field(body, "lang", 16, False) or "en-IN"
+            except (ValueError, KeyError, TypeError):
+                return self.reply(400, {"error": "Invalid guide voice request."})
+            if not guess_allowed(self._client_id()):
+                return self.reply(429, {"error": "Guide voice limit reached."})
+            try:
+                return self.reply(200, _generate_guide_voice(text, lang))
+            except (Exception, SystemExit) as e:
+                print(f"/api/guide-voice failed: {type(e).__name__}", flush=True)
+                return self.reply(502, {"error": "Guide voice unavailable."})
         if route not in ("/api/ask", "/api/grade", "/api/hear"):
             return self.reply(404, {"error": "Not found."})
 
