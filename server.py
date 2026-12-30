@@ -529,7 +529,7 @@ def _generate_read_lang(
     cache_key = hashlib.sha256(
         json.dumps(
             {
-                "v": 1,
+                "v": 3,
                 "title": title,
                 "section": section,
                 "text": text,

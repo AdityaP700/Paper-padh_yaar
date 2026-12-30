@@ -43,6 +43,9 @@ LANG_PROFILES = {
         },
         "style_rules": (
             "Write natural conversational Indian English with light Hindi in Devanagari (never Romanised Hindi). "
+            "Use vivid, idiomatic everyday phrasing instead of stiff translations. "
+            "For step-by-step sequences, repeat the concrete noun naturally (e.g., 'one word after another word') "
+            "instead of vague pronoun chains ('one, then another, then another'). "
             "Use short punchy clauses, commas for natural pauses, and keep technical ML terms in English."
         ),
     },
@@ -57,18 +60,22 @@ LANG_PROFILES = {
             "lagta_hai": "அவர்கள் சந்தேகிக்கிறார்கள், they suspect…",
             "proof_kahan": "நில்லுங்கள், proof எங்கே? …",
         },
-        # Tamil is agglutinative with long vowel contrasts (குறில்/நெடில்); slightly slower pace
+        # Tamil is agglutinative with long vowel contrasts (குறில்/நெடில்); calmer pace
         # lets syllable stress and compound endings land clearly without rushing.
         "prosody": {
-            "pakka":     {"pace": 0.94, "pitch":  0.04, "loudness": 1.05, "tag": "<happy>"},
-            "lagta_hai": {"pace": 0.86, "pitch": -0.04, "loudness": 0.98, "tag": "<confused>"},
-            "proof_kahan": {"pace": 0.80, "pitch": -0.10, "loudness": 0.95, "tag": ""},
-            "default":   {"pace": 0.92, "pitch":  0.01, "loudness": 1.00, "tag": ""},
+            "pakka":     {"pace": 0.92, "pitch":  0.04, "loudness": 1.05, "tag": "<happy>"},
+            "lagta_hai": {"pace": 0.85, "pitch": -0.04, "loudness": 0.98, "tag": "<confused>"},
+            "proof_kahan": {"pace": 0.79, "pitch": -0.10, "loudness": 0.95, "tag": ""},
+            "default":   {"pace": 0.91, "pitch":  0.01, "loudness": 1.00, "tag": ""},
         },
         "style_rules": (
-            "Write directly in warm, spoken modern Tamil (தமிழ் script) like a friendly college senior — "
+            "Write directly in warm, natural spoken modern Tamil (தமிழ் script) like a friendly college senior — "
             "NOT a stiff textbook translation. Keep ML technical terms (Attention, Transformer, LoRA, softmax, BLEU, GPU) "
-            "in English Latin script. Break long agglutinative thoughts into short breath-groups with commas, "
+            "in English Latin script. "
+            "Use natural idiomatic Tamil phrasing and word order (for example: 'ஒரு ticket counter பக்கத்துல பெரிய queue இருக்குன்னு வச்சுக்கோங்க'). "
+            "For repeated sequences or step-by-step lists, repeat the concrete noun naturally (e.g., 'ஒரு வார்த்தைக்கு அப்புறம் இன்னொரு வார்த்தை, அதுக்கப்புறம் இன்னொரு வார்த்தை') "
+            "instead of vague pronoun shortcuts like 'இன்னொன்னு, இன்னொன்னு'. "
+            "Break long agglutinative thoughts into short breath-groups with commas, "
             "and place '...' before a surprising insight so Tamil syllable stress and vowel length sound natural."
         ),
     },
@@ -83,17 +90,21 @@ LANG_PROFILES = {
             "lagta_hai": "তারা সন্দেহ করছেন, they suspect…",
             "proof_kahan": "দাঁড়ান, proof কোথায়? …",
         },
-        # Bengali has melodic, rounded phrasing; moderate pace with warm pitch lift preserves cadence.
+        # Bengali has melodic, rounded phrasing; calm balanced pace with warm pitch lift preserves cadence.
         "prosody": {
-            "pakka":     {"pace": 0.96, "pitch":  0.03, "loudness": 1.04, "tag": "<happy>"},
-            "lagta_hai": {"pace": 0.88, "pitch": -0.04, "loudness": 0.98, "tag": "<confused>"},
-            "proof_kahan": {"pace": 0.82, "pitch": -0.09, "loudness": 0.95, "tag": ""},
-            "default":   {"pace": 0.94, "pitch":  0.01, "loudness": 1.00, "tag": ""},
+            "pakka":     {"pace": 0.93, "pitch":  0.03, "loudness": 1.04, "tag": "<happy>"},
+            "lagta_hai": {"pace": 0.86, "pitch": -0.04, "loudness": 0.98, "tag": "<confused>"},
+            "proof_kahan": {"pace": 0.80, "pitch": -0.09, "loudness": 0.95, "tag": ""},
+            "default":   {"pace": 0.92, "pitch":  0.01, "loudness": 1.00, "tag": ""},
         },
         "style_rules": (
-            "Write directly in warm, conversational Kolkata/Indian Bengali (বাংলা script) like a friend explaining over adda — "
+            "Write directly in warm, natural conversational Bengali (বাংলা script) like a friend explaining over adda — "
             "NOT literal translation. Keep ML technical terms (Attention, Transformer, LoRA, softmax, BLEU, GPU) "
-            "in English Latin script. Use short rhythmic sentences, commas for gentle breath pauses, and '...' before key reveals "
+            "in English Latin script. "
+            "Use natural idiomatic Bengali phrasing and word order (for example: 'ধরুন একটা ticket counter-এর সামনে বিশাল বড় line দাঁড়িয়ে আছে'). "
+            "For repeated sequences or step-by-step lists, repeat the concrete noun naturally (e.g., 'একটা শব্দের পর আরেকটা শব্দ, তার পর আরেকটা শব্দ') "
+            "instead of vague pronoun shortcuts like 'আরেকটা, আরেকটা'. "
+            "Use short rhythmic sentences, commas for gentle breath pauses, and '...' before key reveals "
             "so Bengali syllable stress and melodic intonation flow naturally."
         ),
     },
@@ -108,18 +119,23 @@ LANG_PROFILES = {
             "lagta_hai": "వారు అనుమానిస్తున్నారు, they suspect…",
             "proof_kahan": "ఆగండి, proof ఎక్కడ? …",
         },
-        # Telugu has rhythmic vowel-ending cadence; balanced pace and crisp commas prevent word slurring.
+        # Telugu has rhythmic vowel-ending cadence; slightly calmer pace and crisp commas let
+        # postpositions like "దగ్గర" and parallel noun phrases land clearly without slurring.
         "prosody": {
-            "pakka":     {"pace": 0.95, "pitch":  0.03, "loudness": 1.05, "tag": "<happy>"},
-            "lagta_hai": {"pace": 0.87, "pitch": -0.03, "loudness": 0.98, "tag": "<confused>"},
-            "proof_kahan": {"pace": 0.81, "pitch": -0.09, "loudness": 0.95, "tag": ""},
-            "default":   {"pace": 0.93, "pitch":  0.01, "loudness": 1.00, "tag": ""},
+            "pakka":     {"pace": 0.92, "pitch":  0.03, "loudness": 1.05, "tag": "<happy>"},
+            "lagta_hai": {"pace": 0.85, "pitch": -0.03, "loudness": 0.98, "tag": "<confused>"},
+            "proof_kahan": {"pace": 0.80, "pitch": -0.09, "loudness": 0.95, "tag": ""},
+            "default":   {"pace": 0.91, "pitch":  0.01, "loudness": 1.00, "tag": ""},
         },
         "style_rules": (
-            "Write directly in warm, spoken modern Telugu (తెలుగు script) like a friendly senior explaining a concept — "
+            "Write directly in warm, natural spoken modern Telugu (తెలుగు script) like a friendly senior explaining a concept — "
             "NOT robotic literal translation. Keep ML technical terms (Attention, Transformer, LoRA, softmax, BLEU, GPU) "
-            "in English Latin script. Use clear short sentences with commas around English terms and '...' before key reveals "
-            "so Telugu vowel-ending rhythm and syllable stress sound crisp and expressive."
+            "in English Latin script. "
+            "Use natural idiomatic Telugu phrasing and word order (for example: 'ఒక టికెట్ కౌంటర్ దగ్గర చాలా పొడవైన క్యూ ఉంది అనుకోండి'). "
+            "For repeated sequences or step-by-step lists, repeat the concrete noun naturally (e.g., 'ఒక పదం తర్వాత ఇంకొక పదం తర్వాత ఇంకొక పదం') "
+            "instead of vague pronoun shortcuts like 'ఇంకోటి తర్వాత ఇంకోటి'. "
+            "Use clear short sentences with commas around postpositions and English terms, and '...' before key reveals "
+            "so Telugu vowel-ending rhythm and syllable stress sound crisp and natural."
         ),
     },
 }
