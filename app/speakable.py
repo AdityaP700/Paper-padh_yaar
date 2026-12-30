@@ -8,12 +8,13 @@ import re
 import unicodedata
 
 from app.hinglish import problems as hinglish_problems
+from app.languages import SCRIPT_REGEX
 
 MAX_CHARS = 2500  # one TTS REST request
 
 # Plain punctuation a voice reads naturally. Everything else outside letters, digits and
-# Devanagari is a symbol that must be said in words.
-ALLOWED = set(" \n.,!?'\"-:;()…।’‘“”—–")
+# the target language's native script is a symbol that must be said in words.
+ALLOWED = set(" \n.,!?'\"-:;()…।॥’‘“”—–")
 DEVANAGARI = re.compile(r"[ऀ-ॿ]")
 CITATION = re.compile(r"\[\s*\d+(?:\s*[,–-]\s*\d+)*\s*\]|\bet al\b|\(\s*(?:19|20)\d{2}\s*\)")
 LINK = re.compile(r"https?://|www\.|\.com\b|\.org\b|github", re.I)
@@ -53,14 +54,15 @@ def numbers_out_of_order(text, source):
     return swapped
 
 
-def problems(text, source=None):
+def problems(text, source=None, lang="en-IN"):
     found = []
     if not text.strip():
         return ["Script is empty"]
     if len(text) > MAX_CHARS:
         found.append(f"Too long: {len(text)} characters, limit {MAX_CHARS}")
+    script_re = SCRIPT_REGEX.get(lang, DEVANAGARI)
     symbols = sorted({c for c in text if not (c.isascii() and c.isalnum()) and c not in ALLOWED
-                      and not DEVANAGARI.match(c)})
+                      and not script_re.match(c)})
     if symbols:
         found.append(f"Symbols must be said in words: {' '.join(symbols)}")
     cites = CITATION.findall(text)
@@ -76,5 +78,8 @@ def problems(text, source=None):
         swapped = numbers_out_of_order(text, source)
         if swapped:
             found.append(f"Say numbers in the same order as the paper. Out of order: {', '.join(swapped)}")
-    found += hinglish_problems(text)
+    if lang in ("en-IN", "hi-IN"):
+        found += hinglish_problems(text)
+    elif not script_re.search(text):
+        found.append(f"Expected native script characters for {lang}")
     return found

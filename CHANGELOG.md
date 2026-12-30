@@ -2,6 +2,9 @@
 
 Newest first. One line per change: date, who (Antigravity, Claude Code or person), what, why.
 
+## 2026-12-30
+- Antigravity: expanded full paper reading to Tamil (`ta-IN`, `gokul_ta_narration`), Bengali (`bn-IN`, `aparna_en_companion`), and Telugu (`te-IN`, `kavitha_te_narration`) with per-language pace/pitch/emotion/syllable-stress profiles (`app/languages.py`), native Unicode script validation in `app/speakable.py`, privacy-safe region-to-language detection (`GET /api/region-lang`, no raw IPs stored), live cached chapter narration with 200-bin peaks (`POST /api/read-lang`), and the `Hinglish · தமிழ் · বাংলা · తెలుగు` switcher + region suggestion chip in `frontend/src/app/read/page.tsx`.
+
 ## 2026-12-29
 - Antigravity: wired Saaras Speech-to-Text voice input (`Speak (M)` button + `M` shortcut via `MediaRecorder` -> `POST /api/hear` -> auto-ask) into the Next.js Ask-a-Doubt drawer, fixed 2-Host Podcast language switching in `frontend/src/app/read/page.tsx` so clicking Tamil/Bengali/Hindi/Telugu/Marathi immediately regenerates & plays in that language, and removed `reasoning_effort="low"` in `server.py` `_generate_podcast` for reliable native-script output.
 - Antigravity: added 3-step animated Sarvam orchestration loader (5-bar pulse waveform, respects `prefers-reduced-motion`) to Ask-a-Doubt and 2-Host Podcast drawers, plus two-way Socratic check-back conversation (`POST /api/grade`, lime `YOUR TURN · CHECK-BACK` card with voice question + graded verdict & voice feedback) in `frontend/src/app/read/page.tsx`.
