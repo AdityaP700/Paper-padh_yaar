@@ -6,7 +6,6 @@ import { useRouter } from "next/navigation";
 import { Header } from "@/components/Header";
 import { RoughIcon, RoughIconName } from "@/components/RoughIcons";
 import { formatTime, loadPaperBundle, readProgress } from "@/lib/audio";
-import { getOriginalPdfUrl } from "@/lib/i18n";
 import { playCardHover, playCardOpen, readSfxEnabled, writeSfxEnabled } from "@/lib/sound";
 
 type LibraryPaper = {
@@ -1103,24 +1102,13 @@ export default function LibraryPage() {
           {visiblePapers.map((item, idx) => {
             const progressRatio =
               item.totalIdeas > 0 ? Math.min(1, item.heardIdeas / item.totalIdeas) : 0;
-            const pdfUrl = getOriginalPdfUrl(
-              item.arxivId || item.paperKey || item.id,
-              item.meta
-            );
             return (
-              <div
+              <button
                 key={item.id}
-                role="button"
-                tabIndex={0}
+                type="button"
                 onMouseEnter={() => playCardHover(idx, soundOn)}
                 onClick={() => handleCardClick(item)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    handleCardClick(item);
-                  }
-                }}
-                className="pp-card pp-lib-card pp-card-in text-left"
+                className="pp-card pp-lib-card pp-card-in"
                 style={
                   {
                     backgroundColor: item.color,
@@ -1145,26 +1133,12 @@ export default function LibraryPage() {
                 <div className="pt-4 w-full">
                   {item.ready ? (
                     <>
-                      <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[#09090b]/80 mb-2.5">
-                        <span className="inline-flex items-center gap-1.5">
-                          <span
-                            aria-hidden="true"
-                            className="w-[6px] h-[6px] rounded-full bg-[#09090b] inline-block shrink-0"
-                          />
-                          <span>Ready</span>
-                        </span>
-                        {pdfUrl && (
-                          <a
-                            href={pdfUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={(e) => e.stopPropagation()}
-                            onKeyDown={(e) => e.stopPropagation()}
-                            className="text-[11px] font-semibold text-[#09090b] underline underline-offset-2 hover:opacity-70 shrink-0"
-                          >
-                            Original PDF ↗
-                          </a>
-                        )}
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#09090b]/80 mb-2.5">
+                        <span
+                          aria-hidden="true"
+                          className="w-[6px] h-[6px] rounded-full bg-[#09090b] inline-block shrink-0"
+                        />
+                        <span>Ready</span>
                       </div>
                       <div className="flex items-center justify-between text-[11px] text-[#09090b]/65 mb-2 tabular-nums">
                         <span>{item.heardIdeas} / {item.totalIdeas} ideas</span>
@@ -1178,30 +1152,16 @@ export default function LibraryPage() {
                       </div>
                     </>
                   ) : (
-                    <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[#09090b]/75">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span
-                          aria-hidden="true"
-                          className="w-[6px] h-[6px] rounded-full border-[1.5px] border-[#09090b] bg-transparent inline-block shrink-0"
-                        />
-                        <span>1-click audio</span>
-                      </span>
-                      {pdfUrl && (
-                        <a
-                          href={pdfUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          onKeyDown={(e) => e.stopPropagation()}
-                          className="text-[11px] font-semibold text-[#09090b] underline underline-offset-2 hover:opacity-70 shrink-0"
-                        >
-                          Original PDF ↗
-                        </a>
-                      )}
+                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#09090b]/75">
+                      <span
+                        aria-hidden="true"
+                        className="w-[6px] h-[6px] rounded-full border-[1.5px] border-[#09090b] bg-transparent inline-block shrink-0"
+                      />
+                      <span>1-click audio</span>
                     </div>
                   )}
                 </div>
-              </div>
+              </button>
             );
           })}
 

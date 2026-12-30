@@ -24,14 +24,6 @@ from urllib.parse import unquote, urlsplit
 
 from app import doubt, sarvam
 from app.config import DATA, ROOT, env, paper_dir
-from app.languages import (
-    LANG_PROFILES,
-    SUPPORTED_READ_LANGS,
-    detect_lang_from_region,
-    get_lang_profile,
-    prosody_for,
-)
-from app.speakable import problems as speakable_problems
 
 FRONTEND_OUT = ROOT / "frontend" / "out"
 WEB = ROOT / "web"
@@ -405,313 +397,6 @@ def _generate_podcast(title: str, section: str, text: str, lang: str = "en-IN") 
         except OSError:
             pass
     return result
-
-
-# Ephemeral in-memory geo cache (never persisted to disk; no raw IPs stored).
-_geo_cache: dict[str, tuple[float, dict]] = {}
-_geo_lock = threading.Lock()
-
-
-def _detect_region_lang(headers, client_ip: str) -> dict:
-    """Detect suggested reading language from proxy geo headers, ephemeral IP geo, or Accept-Language."""
-    region_code = (
-        headers.get("X-Vercel-IP-Country-Region")
-        or headers.get("CF-Region-Code")
-        or headers.get("X-Region-Code")
-        or ""
-    ).strip()
-    region_name = (headers.get("CF-Region") or "").strip()
-    accept_lang = (headers.get("Accept-Language") or "").strip()
-
-    if region_code or region_name:
-        lang_code, src = detect_lang_from_region(region_code, region_name, accept_lang)
-        prof = get_lang_profile(lang_code)
-        return {
-            "lang": lang_code,
-            "name": prof["name"],
-            "native_label": prof["native_label"],
-            "region": region_name or region_code,
-            "source": src,
-        }
-
-    # Ephemeral in-memory lookup (keyed by salted hash, never saved to disk).
-    ip_key = hashlib.sha256((client_ip or "local").encode()).hexdigest()[:16]
-    now = time.time()
-    with _geo_lock:
-        cached = _geo_cache.get(ip_key)
-        if cached and now - cached[0] < 600:
-            return cached[1]
-
-    geo_region_code, geo_region_name = "", ""
-    try:
-        is_private = (
-            not client_ip
-            or client_ip in ("127.0.0.1", "::1", "localhost")
-            or client_ip.startswith(("10.", "192.168.", "172."))
-        )
-        url = (
-            "http://ip-api.com/json/?fields=status,countryCode,region,regionName"
-            if is_private
-            else f"http://ip-api.com/json/{client_ip}?fields=status,countryCode,region,regionName"
-        )
-        req = urllib.request.Request(url, headers={"User-Agent": "PaperPadhYaar/1.0"})
-        with urllib.request.urlopen(req, timeout=2.5) as resp:
-            g = json.loads(resp.read().decode("utf-8"))
-        if g.get("status") == "success" and g.get("countryCode") == "IN":
-            geo_region_code = str(g.get("region") or "")
-            geo_region_name = str(g.get("regionName") or "")
-    except Exception:
-        pass
-
-    lang_code, src = detect_lang_from_region(geo_region_code, geo_region_name, accept_lang)
-    prof = get_lang_profile(lang_code)
-    out = {
-        "lang": lang_code,
-        "name": prof["name"],
-        "native_label": prof["native_label"],
-        "region": geo_region_name or geo_region_code or "India",
-        "source": src,
-    }
-    with _geo_lock:
-        if len(_geo_cache) > 512:
-            _geo_cache.clear()
-        _geo_cache[ip_key] = (now, out)
-    return out
-
-
-def _wav_peaks_and_duration(wav_bytes: bytes, bins: int = 200) -> tuple[list[float], float]:
-    """Compute 200-bin normalized amplitude peaks and duration directly from PCM WAV bytes."""
-    import array as _array
-    with wave.open(io.BytesIO(wav_bytes), "rb") as w:
-        n_frames = w.getnframes()
-        rate = w.getframerate() or 22050
-        sampwidth = w.getsampwidth()
-        nch = w.getnchannels() or 1
-        raw = w.readframes(n_frames)
-    dur = round(n_frames / float(rate), 2)
-    if sampwidth != 2 or not raw:
-        return [0.25] * bins, max(dur, 1.0)
-    samples = _array.array("h")
-    samples.frombytes(raw)
-    if nch > 1:
-        samples = samples[::nch]
-    total = len(samples)
-    if total == 0:
-        return [0.25] * bins, max(dur, 1.0)
-    step = max(1, total // bins)
-    raw_peaks = []
-    for i in range(bins):
-        start = min(total - 1, i * step)
-        end = min(total, start + step)
-        chunk = samples[start:end]
-        mx = max((abs(s) for s in chunk), default=0)
-        raw_peaks.append(mx)
-    top = max(raw_peaks) or 1
-    norm = [round(max(0.05, min(1.0, p / top)), 2) for p in raw_peaks]
-    return norm, max(dur, 0.5)
-
-
-def _generate_read_lang(
-    title: str,
-    section: str,
-    text: str,
-    lang: str,
-    certainty_level: str | None = None,
-    calm: bool = False,
-) -> dict:
-    """Adapt one paper chapter into natural Tamil, Bengali, or Telugu speech with tuned prosody."""
-    if lang not in SUPPORTED_READ_LANGS:
-        raise ValueError("Unsupported language")
-    prof = get_lang_profile(lang)
-    pros = prosody_for(lang, certainty_level=certainty_level, calm=calm)
-    model = env("SARVAM_TTS_MODEL", "bulbul:v4-flash")
-
-    cache_key = hashlib.sha256(
-        json.dumps(
-            {
-                "v": 1,
-                "title": title,
-                "section": section,
-                "text": text,
-                "lang": lang,
-                "certainty": certainty_level or "",
-                "calm": calm,
-                "model": model,
-                "speaker": prof["speaker"],
-            },
-            sort_keys=True,
-        ).encode()
-    ).hexdigest()[:20]
-    cache_path = DATA / "_cache" / "read_lang" / f"{cache_key}.json"
-    cache_path.parent.mkdir(parents=True, exist_ok=True)
-    if cache_path.is_file():
-        try:
-            return json.loads(cache_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            pass
-
-    opener = prof["openers"].get(certainty_level or "", "")
-    opener_rule = (
-        f'- You MUST begin with this exact opening phrase: "{opener}"\n'
-        if opener
-        else ""
-    )
-    sys_prompt = (
-        f"You are a warm Indian senior explaining one section of a research paper aloud in {prof['name']} ({prof['native_label']}).\n"
-        f"{prof['style_rules']}\n"
-        "STRICT RULES:\n"
-        f"{opener_rule}"
-        "- Keep it crisp, warm, and strictly under 410 characters total so it plays cleanly in one expressive breath.\n"
-        "- Preserve ALL facts and numbers from the source; never invent any new number or fact.\n"
-        "- NO symbols (= + * / % [ ] < > # _ ^), NO citations, NO markdown, NO URLs.\n"
-        "- Use commas for natural breath pauses and '...' before an important takeaway so syllable stress lands clearly.\n"
-        "Reply with ONLY the spoken script text, nothing else."
-    )
-    user_prompt = f"Paper: {title}\nSection: {section}\nSource explanation:\n{text[:900]}"
-
-    script = ""
-    messages = [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}]
-    for attempt in range(2):
-        raw = sarvam.chat(messages, max_tokens=8000, temperature=0.35, cache_tag=f"readlang-{lang}-{attempt}")
-        candidate = re.sub(r"[*_`#\[\]<>]", "", raw).strip()
-        candidate = " ".join(candidate.split())
-        if len(candidate) > 435:
-            cut = candidate[:435]
-            end = max(cut.rfind(c) for c in ".?!।")
-            candidate = cut[: end + 1] if end > 120 else cut.rsplit(" ", 1)[0] + "."
-        issues = speakable_problems(candidate, lang=lang)
-        if not issues:
-            script = candidate
-            break
-        script = candidate
-        messages += [
-            {"role": "assistant", "content": raw},
-            {"role": "user", "content": "Fix these issues and reply with ONLY the clean spoken text: " + "; ".join(issues)},
-        ]
-
-    if not script:
-        raise ValueError("empty multilingual script")
-
-    from app.pipeline.speak import EXPRESSIVE_LIMIT, FLASH_LIMIT, is_expressive_model, join_wavs, split_sentences
-    expressive = is_expressive_model(model)
-    limit = EXPRESSIVE_LIMIT if expressive else FLASH_LIMIT
-    tag = pros["tag"] if expressive and pros["tag"] else ""
-    max_part = limit - len(tag)
-    parts = split_sentences(script, max_part) if len(script) > max_part else [script]
-
-    def _synth_with_speaker(speaker_id: str, use_model: str | None = None) -> bytes:
-        m_id = use_model or model
-        m_expr = is_expressive_model(m_id)
-        m_tag = pros["tag"] if m_expr and pros["tag"] else ""
-        m_limit = EXPRESSIVE_LIMIT if m_expr else FLASH_LIMIT
-        m_parts = split_sentences(script, m_limit - len(m_tag)) if len(script) > (m_limit - len(m_tag)) else [script]
-        clips = []
-        for p in m_parts:
-            body = {
-                "text": (m_tag + p) if m_tag else p,
-                "language_code": lang,
-                "model": m_id,
-                "speaker": speaker_id,
-                "pace": pros["pace"],
-                "pitch": pros["pitch"],
-                "loudness": pros["loudness"],
-                "enable_preprocessing": True,
-                "speech_sample_rate": 22050,
-                "output_audio_codec": "wav",
-            }
-            wav, _ = sarvam.tts(body)
-            clips.append(wav)
-        return clips[0] if len(clips) == 1 else join_wavs(clips, gap_ms=220)
-
-    used_speaker = prof["speaker"]
-    wav_bytes = None
-    for cand_speaker, cand_model in (
-        (prof["speaker"], model),
-        (prof["fallback_speaker"], model),
-        ("aparna_en_companion", "bulbul:v4-flash"),
-    ):
-        try:
-            wav_bytes = _synth_with_speaker(cand_speaker, cand_model)
-            used_speaker = cand_speaker
-            break
-        except Exception:
-            continue
-    if wav_bytes is None:
-        raise RuntimeError("tts_failed")
-
-    peaks, duration = _wav_peaks_and_duration(wav_bytes, bins=200)
-    result = {
-        "lang": lang,
-        "name": prof["name"],
-        "native_label": prof["native_label"],
-        "voice": used_speaker,
-        "text": script,
-        "audio": "data:audio/wav;base64," + base64.b64encode(wav_bytes).decode("ascii"),
-        "peaks": peaks,
-        "duration": duration,
-        "prosody": {
-            "pace": pros["pace"],
-            "pitch": pros["pitch"],
-            "emotion": pros["tag"] or "neutral",
-        },
-    }
-    try:
-        cache_path.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
-    except OSError:
-        pass
-    return result
-
-
-def _generate_guide_voice(text: str, lang: str = "en-IN") -> dict:
-    """Short Sarvam TTS clip for the blind-first Stereo Voice Guide, cached permanently by hash."""
-    clean = re.sub(r"[*_`#\[\]<>]", "", text).strip()[:140]
-    if not clean:
-        raise ValueError("empty guide text")
-    lang_code = lang if lang in SUPPORTED_READ_LANGS else "en-IN"
-    model = env("SARVAM_TTS_MODEL", "bulbul:v4-flash")
-    speaker = get_lang_profile(lang_code)["speaker"]
-    cache_key = hashlib.sha256(
-        json.dumps({"v": 1, "text": clean, "lang": lang_code, "model": model, "speaker": speaker}, sort_keys=True).encode()
-    ).hexdigest()[:20]
-    cache_dir = DATA / "_cache" / "guide"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    wav_path = cache_dir / f"{cache_key}.wav"
-    if wav_path.is_file():
-        return {
-            "audio": "data:audio/wav;base64," + base64.b64encode(wav_path.read_bytes()).decode("ascii"),
-            "voice": speaker,
-            "cached": True,
-        }
-
-    body = {
-        "text": clean,
-        "language_code": lang_code,
-        "model": model,
-        "speaker": speaker,
-        "pace": 1.08,
-        "pitch": 0.0,
-        "loudness": 0.95,
-        "enable_preprocessing": True,
-        "speech_sample_rate": 22050,
-        "output_audio_codec": "wav",
-    }
-    try:
-        wav_bytes, _ = sarvam.tts(body)
-    except Exception:
-        body["speaker"] = "aparna_en_companion"
-        body["language_code"] = "en-IN"
-        wav_bytes, _ = sarvam.tts(body)
-        speaker = "aparna_en_companion"
-
-    try:
-        wav_path.write_bytes(wav_bytes)
-    except OSError:
-        pass
-    return {
-        "audio": "data:audio/wav;base64," + base64.b64encode(wav_bytes).decode("ascii"),
-        "voice": speaker,
-        "cached": False,
-    }
 
 
 def _set_job(job_id: str, **updates):
@@ -1112,14 +797,12 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         route = urlsplit(self.path).path
         if route == "/api/health":
-            return self.reply(200, {"ask": bool(env("SARVAM_API_KEY")), "model_configured": bool(env("SARVAM_TTS_MODEL"))})
+            return self.reply(200, {"ask": bool(env("SARVAM_API_KEY"))})
         if route == "/api/papers":
             return self.reply(200, {"papers": list_papers()})
         if route == "/api/trending":
             refresh = "refresh=1" in urlsplit(self.path).query
             return self.reply(200, _get_trending_papers(refresh=refresh))
-        if route == "/api/region-lang":
-            return self.reply(200, _detect_region_lang(self.headers, self._client_id()))
         if route == "/api/guesses/summary":
             return self.reply(200, _guesses_summary())
         if route.startswith("/api/jobs/"):
@@ -1164,46 +847,6 @@ class Handler(SimpleHTTPRequestHandler):
             except (Exception, SystemExit) as e:
                 print(f"/api/podcast failed: {type(e).__name__}", flush=True)
                 return self.reply(502, {"error": "Could not generate 2-host podcast right now."})
-        if route == "/api/read-lang":
-            if not env("SARVAM_API_KEY"):
-                return self.reply(503, {"error": "SARVAM_API_KEY is not configured on this server — using English/Hinglish."})
-            body = self._read_json_body(MAX_BODY)
-            if body is None:
-                return
-            try:
-                title = field(body, "title", 180)
-                section = field(body, "section", 120, False) or "Main idea"
-                text = field(body, "text", 2500)
-                lang = field(body, "lang", 16)
-                certainty = field(body, "certainty_level", 24, False) or None
-                calm = body.get("calm") is True
-                if lang not in SUPPORTED_READ_LANGS:
-                    raise ValueError("lang")
-            except (ValueError, KeyError, TypeError):
-                return self.reply(400, {"error": "Invalid language reading request."})
-            if not allowed(self._client_id()):
-                return self.reply(429, {"error": "Limit reached for now. The paper still plays."})
-            try:
-                return self.reply(200, _generate_read_lang(title, section, text, lang, certainty, calm))
-            except (Exception, SystemExit) as e:
-                print(f"/api/read-lang failed: {type(e).__name__}", flush=True)
-                return self.reply(502, {"error": "Could not generate audio in that language right now."})
-        if route == "/api/guide-voice":
-            body = self._read_json_body(MAX_GUESS_BODY)
-            if body is None:
-                return
-            try:
-                text = field(body, "text", 140)
-                lang = field(body, "lang", 16, False) or "en-IN"
-            except (ValueError, KeyError, TypeError):
-                return self.reply(400, {"error": "Invalid guide voice request."})
-            if not guess_allowed(self._client_id()):
-                return self.reply(429, {"error": "Guide voice limit reached."})
-            try:
-                return self.reply(200, _generate_guide_voice(text, lang))
-            except (Exception, SystemExit) as e:
-                print(f"/api/guide-voice failed: {type(e).__name__}", flush=True)
-                return self.reply(502, {"error": "Guide voice unavailable."})
         if route not in ("/api/ask", "/api/grade", "/api/hear"):
             return self.reply(404, {"error": "Not found."})
 
@@ -1212,12 +855,11 @@ class Handler(SimpleHTTPRequestHandler):
             return
         try:
             calm = body.get("calm") is True
-            lang = field(body, "lang", 16, False) or "en-IN"
             if route == "/api/ask":
-                args = (field(body, "question", 300), field(body, "current", 800, False), calm, lang)
+                args = (field(body, "question", 300), field(body, "current", 800, False), calm)
                 work = lambda: doubt.ask(*args)
             elif route == "/api/grade":
-                args = (field(body, "check", 250), field(body, "reply", 300), calm, lang)
+                args = (field(body, "check", 250), field(body, "reply", 300), calm)
                 work = lambda: doubt.grade(*args)
             else:
                 mime = field(body, "mime", 60).split(";")[0]

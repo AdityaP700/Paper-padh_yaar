@@ -34,8 +34,8 @@ export function Header({ leftAction, right, hideRightOnMobile = false }: HeaderP
   };
 
   return (
-    <header className="pp-nav flex-wrap gap-x-4 gap-y-2.5">
-      <div className="inline-flex items-center gap-2.5 min-w-0 shrink-0">
+    <header className="pp-nav">
+      <div className="inline-flex items-center gap-3 min-w-0">
         {leftAction}
         <Link
           href="/"
@@ -43,11 +43,11 @@ export function Header({ leftAction, right, hideRightOnMobile = false }: HeaderP
           className="inline-flex items-center gap-2 text-[#09090b] no-underline hover:opacity-75 transition-opacity shrink-0"
         >
           <RoughIcon name="doc" size={20} className="shrink-0" />
-          <span className="pp-serif text-[19px] sm:text-[20px] whitespace-nowrap">Paper Padh, Yaar</span>
+          <span className="pp-serif text-[20px]">Paper Padh, Yaar</span>
         </Link>
       </div>
       <div
-        className={`flex flex-wrap items-center justify-start sm:justify-end gap-1.5 sm:gap-2 text-[13px] text-[#55555c] min-w-0 max-w-full ${
+        className={`flex items-center gap-2.5 text-[13px] text-[#55555c] shrink-0 ${
           hideRightOnMobile ? "pp-breadcrumb" : ""
         }`}
       >
@@ -57,7 +57,7 @@ export function Header({ leftAction, right, hideRightOnMobile = false }: HeaderP
           onClick={toggleVoiceGuide}
           data-speak={voiceGuide ? "Voice Guide is on. Click to turn off." : "Turn on Voice Guide for stereo hover narration"}
           title="Blind-friendly Voice Hover & Stereo Guide (V)"
-          className={`px-2.5 sm:px-3 py-1 rounded-full border-[1.5px] border-[#09090b] text-[11px] sm:text-[12px] font-medium cursor-pointer transition-colors shrink-0 ${
+          className={`px-3 py-1 rounded-full border-[1.5px] border-[#09090b] text-[12px] font-medium cursor-pointer transition-colors shrink-0 ${
             voiceGuide
               ? "bg-[#09090b] text-[#fdf9ef]"
               : "bg-transparent text-[#09090b] hover:bg-[#09090b]/8"
