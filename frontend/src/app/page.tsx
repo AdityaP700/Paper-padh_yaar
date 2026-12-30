@@ -4,9 +4,13 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Header } from "@/components/Header";
+import { PaperPrismLoader } from "@/components/PaperPrismLoader";
 import { RoughIcon, RoughIconName } from "@/components/RoughIcons";
 import { DrawnCta } from "@/components/SketchButton";
 import { playCardHover, playCardOpen, readSfxEnabled, writeSfxEnabled } from "@/lib/sound";
+
+const CALM_INGEST_ERROR =
+  "Couldn't finish analyzing this paper — try again or pick another paper.";
 
 const INGEST_STAGES = [
   { key: "downloading", label: "Downloading PDF…" },
@@ -251,7 +255,7 @@ export default function HomePage() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setIngesting(false);
-        setDropError(data.error || "Could not start paper ingestion.");
+        setDropError(CALM_INGEST_ERROR);
         return;
       }
       const jobId = data.job_id || data.jobId || data.id;
@@ -262,7 +266,7 @@ export default function HomePage() {
       }
       if (!jobId) {
         setIngesting(false);
-        setDropError("Server did not return a job ID.");
+        setDropError(CALM_INGEST_ERROR);
         return;
       }
       stopPoll();
@@ -285,7 +289,7 @@ export default function HomePage() {
           } else if (job.status === "error" || job.status === "failed") {
             stopPoll();
             setIngesting(false);
-            setDropError(job.error || "Could not process this paper.");
+            setDropError(CALM_INGEST_ERROR);
           }
         } catch {
           // transient poll hiccup
@@ -525,34 +529,28 @@ export default function HomePage() {
                   <strong>Attention</strong> above!
                 </p>
               ) : ingesting ? (
-                <div role="status" aria-live="polite">
-                  <p className="m-0 text-[14px] font-semibold text-[#09090b]">
-                    {stageLabel || "Downloading PDF…"}
-                  </p>
-                  <ol className="list-none p-0 mt-3 mb-0 flex flex-col gap-2">
-                    {INGEST_STAGES.map((step, idx) => (
-                      <li
-                        key={step.key}
-                        className={`flex items-center gap-2 text-[12.5px] ${
-                          idx === stageIdx
-                            ? "text-[#09090b] font-semibold"
-                            : idx < stageIdx
-                            ? "text-[#09090b]/70"
-                            : "text-[#55555c]/60"
-                        }`}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={`w-2 h-2 rounded-full shrink-0 ${
-                            idx <= stageIdx
-                              ? "bg-[#09090b]"
-                              : "border-[1.5px] border-[#09090b]/35 bg-transparent"
-                          }`}
-                        />
-                        <span>{step.label}</span>
-                      </li>
-                    ))}
-                  </ol>
+                <div role="status" aria-live="polite" className="py-1 flex flex-col items-center">
+                  <PaperPrismLoader
+                    size={68}
+                    label={stageLabel || "Downloading PDF…"}
+                    sublabel={`Step ${stageIdx + 1} of ${INGEST_STAGES.length} · Preparing your paper`}
+                  />
+                  <div className="mt-4 w-full">
+                    <div className="h-[7px] w-full rounded-full border-[1.5px] border-[#09090b] bg-white overflow-hidden">
+                      <div
+                        className="h-full bg-[#09090b] transition-all duration-300"
+                        style={{
+                          width: `${Math.round(((stageIdx + 1) / INGEST_STAGES.length) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                    <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#55555c] tabular-nums">
+                      <span>{INGEST_STAGES[stageIdx]?.label || "Working…"}</span>
+                      <span>
+                        {stageIdx + 1} / {INGEST_STAGES.length}
+                      </span>
+                    </div>
+                  </div>
                 </div>
               ) : (
                 <form onSubmit={handleHomeIngest}>
@@ -611,7 +609,11 @@ export default function HomePage() {
                         disabled={serverStatus === "checking"}
                         className="px-4 py-2 rounded-[10px] bg-[#09090b] text-[#fdf9ef] border-[1.5px] border-[#09090b] pp-serif text-[14px] cursor-pointer shrink-0 disabled:opacity-50"
                       >
-                        {serverStatus === "checking" ? "…" : "Sunao"}
+                        {serverStatus === "checking"
+                          ? "…"
+                          : dropError
+                          ? "Try again"
+                          : "Start narration"}
                       </button>
                     </div>
                   ) : (
@@ -634,16 +636,39 @@ export default function HomePage() {
                           disabled={serverStatus === "checking" || !pdfFile}
                           className="px-4 py-1.5 rounded-[10px] bg-[#09090b] text-[#fdf9ef] border-[1.5px] border-[#09090b] pp-serif text-[14px] cursor-pointer shrink-0 disabled:opacity-50"
                         >
-                          Sunao
+                          {dropError ? "Try again" : "Start narration"}
                         </button>
                       </div>
                     </div>
                   )}
 
                   {dropError && (
-                    <p role="alert" className="mt-2.5 mb-0 text-[12.5px] text-[#991b1b]">
-                      {dropError}
-                    </p>
+                    <div
+                      role="alert"
+                      className="mt-3 p-3 rounded-[12px] border-[1.5px] border-[#09090b] bg-[#ffe083] text-[12.5px] leading-[1.5] text-[#09090b]"
+                    >
+                      <p className="m-0">{dropError}</p>
+                      <div className="mt-2.5 flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDropError("");
+                            setArxivInput("");
+                            setPdfFile(null);
+                          }}
+                          className="px-3 py-1 rounded-[8px] border-[1.5px] border-[#09090b] bg-[#fdf9ef] hover:bg-white text-[12px] font-medium text-[#09090b] cursor-pointer"
+                        >
+                          Try another
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={serverStatus === "checking" || (dropTab === "pdf" && !pdfFile)}
+                          className="px-3 py-1 rounded-[8px] border-[1.5px] border-[#09090b] bg-[#09090b] text-[#fdf9ef] text-[12px] font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          Try again
+                        </button>
+                      </div>
+                    </div>
                   )}
                 </form>
               )}

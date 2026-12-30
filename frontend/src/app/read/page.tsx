@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Header } from "@/components/Header";
 import { ConceptFlashcard } from "@/components/ConceptFlashcard";
+import { PaperPrismLoader } from "@/components/PaperPrismLoader";
 import { RoughIcon, RoughIconName } from "@/components/RoughIcons";
 import { Waveform } from "@/components/Waveform";
 import {
@@ -67,11 +68,11 @@ function disposeAudioEl(ref: React.MutableRefObject<HTMLAudioElement | null>) {
 const DOUBT_LOAD_STEPS = [
   "1. Reading this chapter's exact notes",
   "2. Sarvam 105B checking facts & framing example",
-  "3. Aparna recording voice reply",
+  "3. Aarya recording voice reply",
 ] as const;
 
 const PODCAST_LOAD_STEPS = [
-  "1. Sarvam 105B scripting Aparna & Shubh banter",
+  "1. Sarvam 105B scripting Aarya & Shubh banter",
   "2. Recording 2 voices in parallel on Sarvam TTS",
   "3. Stitching studio audio clip",
 ] as const;
@@ -151,9 +152,9 @@ const TOUR_STEPS = [
   },
   {
     kicker: "STEP 4 OF 4 · DOUBT & 2-HOST PODCAST",
-    body: "Press A to ask a doubt or open 2-Host Podcast for Aparna & Shubh in 6 Indian languages.",
+    body: "Press A to ask a doubt or open 2-Host Podcast for Aarya & Shubh in 6 Indian languages.",
     spoken:
-      "Step 4 of 4, Doubt and 2-Host Podcast. Press A to ask a doubt or open 2-Host Podcast for Aparna and Shubh in 6 Indian languages.",
+      "Step 4 of 4, Doubt and 2-Host Podcast. Press A to ask a doubt or open 2-Host Podcast for Aarya and Shubh in 6 Indian languages.",
   },
 ] as const;
 
@@ -863,15 +864,19 @@ function ReaderPageInner() {
       stopAllAudio();
       setQuizOpen(true);
       setQuizPicked(null);
-      if (piece.quiz.audio) {
-        await playAuxClip({
-          text: `${piece.quiz.q} ${piece.quiz.options.map((o, k) => `${k + 1}. ${o}.`).join(" ")}`,
-          audio: piece.quiz.audio,
-        });
-      }
+      playQuizBlip(true, calmRef.current);
+      announce("Alright, quick check. Pick 1, 2, or 3, or press R to hear the options read aloud.");
     },
-    [stopAllAudio, playAuxClip]
+    [stopAllAudio, announce]
   );
+
+  const handleReadQuizAloud = useCallback(() => {
+    if (!currentPiece?.quiz?.audio) return;
+    void playAuxClip({
+      text: `${currentPiece.quiz.q} ${currentPiece.quiz.options.map((o, k) => `${k + 1}. ${o}.`).join(" ")}`,
+      audio: currentPiece.quiz.audio,
+    });
+  }, [currentPiece, playAuxClip]);
 
   const finishOrRematch = useCallback(
     (latestScore: Record<string, number>) => {
@@ -2161,7 +2166,14 @@ function ReaderPageInner() {
         toggleMicRecording();
       }
       else if (k === "g") { e.preventDefault(); handleAudioGuide(); }
-      else if (k === "r") { e.preventDefault(); goTo(idx, true, { pushHistory: false }); }
+      else if (k === "r") {
+        e.preventDefault();
+        if (quizOpen && currentPiece?.quiz?.audio) {
+          handleReadQuizAloud();
+        } else {
+          goTo(idx, true, { pushHistory: false });
+        }
+      }
       else if (k === "c") { e.preventDefault(); toggleCalm(); }
       else if (k === "f") {
         e.preventDefault();
@@ -2177,7 +2189,7 @@ function ReaderPageInner() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     lettersOn, quizOpen, currentPiece, certaintyGuesses, idx, tapOpen, drawerMode, shortcutsOpen, flashcardOpen, tourStep, closeTour,
-    handleBack, handleForward, handlePlayPause, handleSeekBy, handleAnswer, handleCertaintyGuess, goTo, handleNextHard, handleAudioGuide, toggleMicRecording, toggleCalm, announce,
+    handleBack, handleForward, handlePlayPause, handleSeekBy, handleAnswer, handleCertaintyGuess, handleReadQuizAloud, goTo, handleNextHard, handleAudioGuide, toggleMicRecording, toggleCalm, announce,
   ]);
 
   const displayedText = activeClip
@@ -2450,7 +2462,17 @@ function ReaderPageInner() {
         {/* Right: Kicker, Newsreader 40px sentence, ALWAYS-MOUNTED waveform pill, optional Line Tap popover */}
         <section className="min-w-0">
           {!currentPiece || !headlineSentence ? (
-            <p className="text-[15px] text-[#55555c]">Ye idea abhi load ho raha hai</p>
+            <div
+              role="status"
+              aria-live="polite"
+              className="py-12 px-6 rounded-[16px] border-[1.5px] border-[#09090b] bg-white flex flex-col items-center justify-center"
+            >
+              <PaperPrismLoader
+                size={76}
+                label="Opening your paper…"
+                sublabel="Setting up chapters, notes, and Aarya's voice"
+              />
+            </div>
           ) : finished ? (
             <div>
               <p className="pp-meta m-0 flex items-center gap-2">
@@ -2596,7 +2618,9 @@ function ReaderPageInner() {
               {!langLoading && !langError && readLang !== "en-IN" && activeLangClip && (
                 <p className="mt-2 mb-0 text-[11px] text-[#55555c] tabular-nums">
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-[#09090b]/25 bg-white text-[#09090b]/80">
-                    <span>{activeLangClip.voice || activeLangMeta.name}</span>
+                    <span>
+                      {(activeLangClip.voice || activeLangMeta.name).replace(/aparna/gi, "Aarya")}
+                    </span>
                     {typeof activeLangClip.prosody?.pace === "number" && (
                       <>
                         <span className="opacity-40">·</span>
@@ -2741,10 +2765,10 @@ function ReaderPageInner() {
                       : readLang === "te-IN" && !langError
                       ? "Kavitha · తెలుగు narrator"
                       : readLang === "bn-IN" && !langError
-                      ? "Aparna · বাংলা narrator"
+                      ? "Aarya · বাংলা narrator"
                       : playing
-                      ? "Aparna · Speaking warmly"
-                      : "Aparna · Warm Hinglish narrator"}
+                      ? "Aarya · Speaking warmly"
+                      : "Aarya · Warm Hinglish narrator"}
                   </span>
                 </div>
                 <div className="inline-flex flex-wrap items-center gap-1.5 shrink-0">
@@ -2977,8 +3001,35 @@ function ReaderPageInner() {
               )}
 
               {quizOpen && currentPiece.quiz && (
-                <div className="mt-5 p-4 rounded-[16px] border-[1.5px] border-[#09090b] bg-white">
-                  <p className="pp-serif text-[20px] m-0 text-[#09090b]">{currentPiece.quiz.q}</p>
+                <div
+                  role="region"
+                  aria-label="Quick check quiz"
+                  className="mt-5 p-4 rounded-[16px] border-[1.5px] border-[#09090b] bg-white"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2.5">
+                    <div>
+                      <p className="pp-meta m-0 text-[#09090b]/70">QUICK CHECK</p>
+                      <p className="pp-serif text-[21px] leading-tight mt-0.5 mb-0 text-[#09090b]">
+                        Alright, quick check
+                      </p>
+                      <p className="mt-1 mb-0 text-[12.5px] text-[#55555c]">
+                        Pick 1, 2, or 3 — or press R to hear the options read aloud.
+                      </p>
+                    </div>
+                    {currentPiece.quiz.audio && (
+                      <button
+                        type="button"
+                        onClick={handleReadQuizAloud}
+                        data-speak="Read quiz question and options aloud"
+                        className="px-3 py-1.5 rounded-[10px] border-[1.5px] border-[#09090b] bg-[#fdf9ef] hover:bg-[#ffe083] text-[12px] font-semibold text-[#09090b] cursor-pointer shrink-0 transition-colors"
+                      >
+                        Read options aloud (R)
+                      </button>
+                    )}
+                  </div>
+                  <p className="pp-serif text-[19px] leading-snug mt-3.5 mb-0 text-[#09090b]">
+                    {currentPiece.quiz.q}
+                  </p>
                   <div className="mt-3 flex flex-col gap-2">
                     {currentPiece.quiz.options.map((opt, k) => {
                       const isPicked = quizPicked === k;
@@ -3233,18 +3284,12 @@ function ReaderPageInner() {
                       aria-live="polite"
                       className="mt-4 p-4 rounded-[14px] border-[1.5px] border-[#09090b] bg-[#ffe083] text-[#09090b]"
                     >
-                      <div className="flex items-center gap-2.5">
-                        <span aria-hidden="true" className="inline-flex items-end gap-[3px] h-4">
-                          {[10, 16, 12, 16, 8].map((h, barIdx) => (
-                            <span
-                              key={barIdx}
-                              className="w-[3px] rounded-full bg-[#09090b] motion-safe:animate-pulse"
-                              style={{ height: `${h}px`, animationDelay: `${barIdx * 140}ms` }}
-                            />
-                          ))}
-                        </span>
-                        <span className="pp-meta m-0 text-[#09090b]/85">SARVAM ORCHESTRATING</span>
-                      </div>
+                      <PaperPrismLoader
+                        compact
+                        size={36}
+                        label="SARVAM ORCHESTRATING"
+                        sublabel="Aarya is thinking…"
+                      />
                       <ol className="list-none p-0 mt-3 mb-0 flex flex-col gap-2">
                         {DOUBT_LOAD_STEPS.map((label, sIdx) => {
                           const done = sIdx < loadStepIdx;
@@ -3293,7 +3338,7 @@ function ReaderPageInner() {
                         aria-live="polite"
                         className="p-4 rounded-[14px] border-[1.5px] border-[#09090b] bg-white"
                       >
-                        <p className="pp-meta m-0 text-[#55555c]">APARNA</p>
+                        <p className="pp-meta m-0 text-[#55555c]">AARYA</p>
                         <p className="mt-1.5 text-[14px] leading-[1.6] text-[#09090b] m-0">
                           {doubtReply.text}
                         </p>
@@ -3412,10 +3457,10 @@ function ReaderPageInner() {
                 <div>
                   <p className="pp-meta m-0">CHAI-PE-CHARCHA · 2-HOST PODCAST</p>
                   <h2 className="pp-serif text-[22px] leading-[1.15] text-[#09090b] mt-1 mb-0">
-                    Aparna &amp; Shubh
+                    Aarya &amp; Shubh
                   </h2>
                   <p className="mt-1.5 mb-0 text-[13px] text-[#55555c]">
-                    Aparna &amp; Shubh discuss this idea — powered by Sarvam
+                    Aarya &amp; Shubh discuss this idea — powered by Sarvam
                   </p>
 
                   <div
@@ -3460,7 +3505,7 @@ function ReaderPageInner() {
                       className="px-4 py-2 rounded-[10px] bg-[#09090b] text-[#fdf9ef] border-[1.5px] border-[#09090b] pp-serif text-[14px] cursor-pointer disabled:opacity-55"
                     >
                       {podcastLoading
-                        ? "Writing banter & recording Aparna + Shubh…"
+                        ? "Writing banter & recording Aarya + Shubh…"
                         : `Generate ${
                             PODCAST_LANGS.find((l) => l.code === podcastLang)?.label || "Hinglish"
                           } 2-host audio`}
@@ -3492,18 +3537,12 @@ function ReaderPageInner() {
                       aria-live="polite"
                       className="mt-4 p-4 rounded-[14px] border-[1.5px] border-[#09090b] bg-[#ffe083] text-[#09090b]"
                     >
-                      <div className="flex items-center gap-2.5">
-                        <span aria-hidden="true" className="inline-flex items-end gap-[3px] h-4">
-                          {[10, 16, 12, 16, 8].map((h, barIdx) => (
-                            <span
-                              key={barIdx}
-                              className="w-[3px] rounded-full bg-[#09090b] motion-safe:animate-pulse"
-                              style={{ height: `${h}px`, animationDelay: `${barIdx * 140}ms` }}
-                            />
-                          ))}
-                        </span>
-                        <span className="pp-meta m-0 text-[#09090b]/85">STUDIO ORCHESTRATION</span>
-                      </div>
+                      <PaperPrismLoader
+                        compact
+                        size={36}
+                        label="STUDIO ORCHESTRATION"
+                        sublabel="Aarya & Shubh stepping up to the mic…"
+                      />
                       <ol className="list-none p-0 mt-3 mb-0 flex flex-col gap-2">
                         {PODCAST_LOAD_STEPS.map((label, sIdx) => {
                           const done = sIdx < loadStepIdx;
@@ -3548,14 +3587,16 @@ function ReaderPageInner() {
                   {podcastTurns.length > 0 && (
                     <div className="mt-4 pt-3.5 border-t border-[#09090b]/15 flex flex-col gap-2.5">
                       {podcastTurns.map((turn, tIdx) => {
-                        const isAparna = turn.name.toLowerCase().includes("aparna");
+                        const lowerName = turn.name.toLowerCase();
+                        const isAarya = lowerName.includes("aarya") || lowerName.includes("aparna");
+                        const displayName = turn.name.replace(/aparna/gi, "Aarya");
                         return (
                           <div
                             key={tIdx}
                             className="p-3 rounded-[12px] border-[1.5px] border-[#09090b]"
-                            style={{ backgroundColor: isAparna ? "#d5ee84" : "#a9d6ff" }}
+                            style={{ backgroundColor: isAarya ? "#d5ee84" : "#a9d6ff" }}
                           >
-                            <p className="pp-meta m-0 text-[#09090b]/80">{turn.name}</p>
+                            <p className="pp-meta m-0 text-[#09090b]/80">{displayName}</p>
                             <p className="mt-1 mb-0 text-[13px] leading-[1.55] text-[#09090b]">
                               {turn.text}
                             </p>
@@ -3719,7 +3760,17 @@ function ReaderPageInner() {
 
 export default function ReaderPage() {
   return (
-    <Suspense fallback={<div className="min-h-dvh bg-[#fdf9ef]" />}>
+    <Suspense
+      fallback={
+        <div className="min-h-dvh bg-[#fdf9ef] flex items-center justify-center p-6">
+          <PaperPrismLoader
+            size={80}
+            label="Opening your paper…"
+            sublabel="Getting chapters and audio ready"
+          />
+        </div>
+      }
+    >
       <ReaderPageInner />
     </Suspense>
   );

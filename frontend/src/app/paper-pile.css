@@ -342,6 +342,32 @@ body {
   }
 }
 
+/* Faceted Paper-Prism Doodle Loader wave */
+@keyframes pp-facet {
+  0%, 100% {
+    opacity: 0.42;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.pp-facet {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pp-facet 1.35s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pp-facet {
+    animation: none !important;
+    opacity: 1;
+    transform: none;
+  }
+}
+
 /* Line-tap popover (desktop with tail; never replaces waveform bar) */
 .pp-popover {
   position: relative;

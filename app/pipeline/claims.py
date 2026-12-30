@@ -89,8 +89,9 @@ def quote_in_chunk(quote: str, chunk: dict | None) -> bool:
     return q in chunk_raw_text(chunk)
 
 
-def format_chunks_for_llm(chunks: list[dict]) -> str:
+def format_chunks_for_llm(chunks: list[dict], max_chars: int = 22000) -> str:
     lines = []
+    total = 0
     for c in chunks:
         if c["kind"] in ("title", "authors", "footnote"):
             continue
@@ -104,8 +105,37 @@ def format_chunks_for_llm(chunks: list[dict]) -> str:
         body = norm_ws(body)
         if not body:
             continue
-        lines.append(f"[{c['id']} | {c['section']} | {c['kind']}] {body}")
+        line = f"[{c['id']} | {c['section']} | {c['kind']}] {body[:700]}"
+        if total + len(line) + 1 > max_chars and len(lines) >= 12:
+            break
+        lines.append(line)
+        total += len(line) + 1
     return "\n".join(lines)
+
+
+def _fallback_verbatim_claims(chunks: list[dict], limit: int = 6) -> list[dict]:
+    """Deterministic verbatim claim fallback if LLM extraction fails on an unusual PDF."""
+    out = []
+    for c in chunks:
+        if c.get("kind") in ("title", "authors", "footnote"):
+            continue
+        raw = chunk_raw_text(c)
+        if len(raw) < 40:
+            continue
+        sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", raw) if len(s.strip()) >= 30]
+        quote = sents[0][:240] if sents else raw[:240]
+        if quote_in_chunk(quote, c):
+            out.append({
+                "quote": quote,
+                "chunk_id": c["id"],
+                "section": c.get("section") or "Main section",
+                "plain": quote,
+                "supporting_chunk_ids": [],
+                "reason": "Extracted verbatim from section text.",
+            })
+        if len(out) >= limit:
+            break
+    return out
 
 
 def parse_json_reply(text: str) -> dict:
@@ -126,8 +156,16 @@ def extract_claims(paper_title: str, chunks: list[dict]) -> list[dict]:
         },
     ]
 
-    reply = chat(messages, max_tokens=8000, reasoning_effort="medium", cache_tag="claims_v1")
-    raw_claims = parse_json_reply(reply).get("claims", [])
+    raw_claims = []
+    for attempt, effort in enumerate(("medium", "low")):
+        try:
+            reply = chat(messages, max_tokens=8000, reasoning_effort=effort, cache_tag=f"claims_v2_{attempt}")
+            raw_claims = parse_json_reply(reply).get("claims", [])
+            if raw_claims:
+                break
+        except Exception as e:
+            print(f"  Claim extraction attempt {attempt + 1} failed ({type(e).__name__})", flush=True)
+            raw_claims = []
 
     valid, rejected = [], []
     for item in raw_claims:
@@ -160,7 +198,7 @@ def extract_claims(paper_title: str, chunks: list[dict]) -> list[dict]:
             },
         ]
         try:
-            retry_reply = chat(retry_messages, max_tokens=8000, reasoning_effort="low", cache_tag="claims_v1_retry")
+            retry_reply = chat(retry_messages, max_tokens=8000, reasoning_effort="low", cache_tag="claims_v2_retry")
             fixed_claims = parse_json_reply(retry_reply).get("claims", [])
             for item in fixed_claims:
                 cid = item.get("chunk_id")
@@ -177,6 +215,8 @@ def extract_claims(paper_title: str, chunks: list[dict]) -> list[dict]:
             continue
         seen.add(key)
         out.append(item)
+    if len(out) < 2:
+        out = _fallback_verbatim_claims(chunks, limit=6)
     return out[:8]
 
 

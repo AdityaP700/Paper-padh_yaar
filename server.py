@@ -335,13 +335,13 @@ def _generate_podcast(title: str, section: str, text: str, lang: str = "en-IN") 
 
     sys_prompt = (
         "Write a lively 4-turn NotebookLM-style mini-podcast between two Indian friends discussing one research paper idea.\n"
-        "Hosts: Aparna (curious student who asks the sharp doubt) and Shubh (warm senior who explains with a concrete everyday analogy).\n"
+        "Hosts: Aarya (curious student who asks the sharp doubt) and Shubh (warm senior who explains with a concrete everyday analogy).\n"
         f"Language: {lang_desc}. You MUST write in this exact language and script!\n"
         "Rules:\n"
-        "- Exactly 4 turns alternating: Aparna, Shubh, Aparna, Shubh.\n"
+        "- Exactly 4 turns alternating: Aarya, Shubh, Aarya, Shubh.\n"
         "- Each turn MUST be 1-2 short spoken sentences, strictly under 210 characters, NO markdown, NO symbols (= * / % [ ]), NO citations.\n"
         "- Stay strictly faithful to the given paper excerpt.\n"
-        'Reply ONLY with valid JSON: {"turns":[{"name":"Aparna","text":"..."},{"name":"Shubh","text":"..."},{"name":"Aparna","text":"..."},{"name":"Shubh","text":"..."}]}'
+        'Reply ONLY with valid JSON: {"turns":[{"name":"Aarya","text":"..."},{"name":"Shubh","text":"..."},{"name":"Aarya","text":"..."},{"name":"Shubh","text":"..."}]}'
     )
     user_prompt = f"Paper: {title}\nSection: {section}\nIdea: {text[:700]}"
     clean_turns = []
@@ -351,14 +351,14 @@ def _generate_podcast(title: str, section: str, text: str, lang: str = "en-IN") 
                 [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}],
                 max_tokens=8000,
                 temperature=0.4,
-                cache_tag=f"pod-v2-{lang_code}-{attempt}",
+                cache_tag=f"pod-v3-{lang_code}-{attempt}",
             )
             m = re.search(r"\{.*\}", raw_reply, re.S)
             parsed = json.loads(m.group(0) if m else raw_reply)
             turns = parsed.get("turns") if isinstance(parsed, dict) else None
             if isinstance(turns, list):
                 for i, t in enumerate(turns[:4]):
-                    name = "Aparna" if i % 2 == 0 else "Shubh"
+                    name = "Aarya" if i % 2 == 0 else "Shubh"
                     line = re.sub(r"[*_`#\[\]<>]", "", str(t.get("text") or "")).strip()[:240]
                     if line:
                         clean_turns.append({"name": name, "text": line})
@@ -372,9 +372,9 @@ def _generate_podcast(title: str, section: str, text: str, lang: str = "en-IN") 
         used_fallback = True
         short = text.strip().split(". ")[0][:180]
         clean_turns = [
-            {"name": "Aparna", "text": f"Wait Shubh, in {title}, what is the real takeaway from {section}?"},
-            {"name": "Shubh", "text": f"Simple hai Aparna. {short}."},
-            {"name": "Aparna", "text": "Oh nice! So we do not need to memorize the scary math first, just this core idea?"},
+            {"name": "Aarya", "text": f"Wait Shubh, in {title}, what is the real takeaway from {section}?"},
+            {"name": "Shubh", "text": f"Simple hai Aarya. {short}."},
+            {"name": "Aarya", "text": "Oh nice! So we do not need to memorize the scary math first, just this core idea?"},
             {"name": "Shubh", "text": "Exactly! Once this picture clicks in your head, the rest of the paper feels way easier."},
         ]
 
@@ -383,8 +383,8 @@ def _generate_podcast(title: str, section: str, text: str, lang: str = "en-IN") 
 
     def _speak_turn(idx_turn):
         idx, turn = idx_turn
-        speaker = "aparna_en_companion" if turn["name"] == "Aparna" else "shubh_enhi_companion"
-        mood_id = "curious" if turn["name"] == "Aparna" else "chill"
+        speaker = "aparna_en_companion" if turn["name"] == "Aarya" else "shubh_enhi_companion"
+        mood_id = "curious" if turn["name"] == "Aarya" else "chill"
         wav_bytes, _ = speak_one(
             f"pod_{idx}", turn["text"], mood_id, model, speaker, lang_code,
             expressive=expressive, calm=False, dry_run=False,
@@ -834,12 +834,19 @@ def _run_ingest_job(job_id: str, paper_id: str, arxiv_id: str | None, pdf_bytes:
     except (Exception, SystemExit) as e:
         err_type = type(e).__name__
         print(f"ingest {job_id} ({paper_id}) failed at {stage}: {err_type}", flush=True)
+        friendly_err = {
+            "downloading": "Could not download that PDF. Check the arXiv link or try another paper.",
+            "parsing": "Could not read this PDF cleanly. Try again or pick another paper.",
+            "chunking": "Could not split this paper into ideas. Try another paper.",
+            "rating_claims": "Could not finish analyzing this paper's claims. Try again or pick another paper.",
+            "recording_audio": "Voice recording timed out. Try again in a moment.",
+        }.get(stage, "Something interrupted processing. Try again or pick another paper.")
         _set_job(
             job_id,
             status="error",
             stage=stage,
-            detail="Processing failed. Please try again later.",
-            error=f"{stage}: {err_type}",
+            detail=friendly_err,
+            error=friendly_err,
         )
     finally:
         with jobs_lock:

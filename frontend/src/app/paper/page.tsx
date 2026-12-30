@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Header } from "@/components/Header";
+import { PaperPrismLoader } from "@/components/PaperPrismLoader";
 import { RoughIcon, RoughIconName } from "@/components/RoughIcons";
 import { formatTime, loadPaperBundle, readProgress } from "@/lib/audio";
 import { getOriginalPdfUrl } from "@/lib/i18n";
@@ -220,6 +221,9 @@ const LIVE_COLORS = ["#ffe083", "#d5ee84", "#a9d6ff", "#ffb7d3", "#a5e8c4", "#cf
 const LIVE_ROTATIONS = ["1.4deg", "-1.6deg", "0.9deg", "-1.1deg"];
 const LIVE_ICONS: RoughIconName[] = ["book", "wave", "ear", "pencil", "headphones", "doc"];
 
+const CALM_INGEST_ERROR =
+  "Couldn't finish analyzing this paper — try again or pick another paper.";
+
 const STAGE_STEPS = [
   { key: "downloading", label: "Downloading PDF…" },
   { key: "parsing", label: "Sarvam Document AI parsing…" },
@@ -394,7 +398,7 @@ export default function LibraryPage() {
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           setSubmitting(false);
-          setModalError(data.error || "Could not start paper ingestion.");
+          setModalError(CALM_INGEST_ERROR);
           return;
         }
 
@@ -408,7 +412,7 @@ export default function LibraryPage() {
 
         if (!jobId) {
           setSubmitting(false);
-          setModalError("Server did not return a job ID.");
+          setModalError(CALM_INGEST_ERROR);
           return;
         }
 
@@ -437,7 +441,7 @@ export default function LibraryPage() {
             } else if (job.status === "error" || job.status === "failed") {
               stopPolling();
               setSubmitting(false);
-              setModalError(job.error || "Could not process this paper. Try another PDF.");
+              setModalError(CALM_INGEST_ERROR);
             }
           } catch {
             // Transient poll hiccup — keep waiting
@@ -1275,38 +1279,28 @@ export default function LibraryPage() {
                 ).
               </div>
             ) : submitting ? (
-              <div className="mt-5" role="status" aria-live="polite">
-                <p className="text-[15px] font-medium text-[#09090b] m-0">
-                  {jobStageLabel || "Downloading PDF…"}
-                </p>
-                <ol className="list-none p-0 mt-4 mb-0 flex flex-col gap-2.5">
-                  {STAGE_STEPS.map((step, i) => {
-                    const done = i < jobStepIdx;
-                    const active = i === jobStepIdx;
-                    return (
-                      <li
-                        key={step.key}
-                        className={`flex items-center gap-2.5 text-[13px] ${
-                          active
-                            ? "text-[#09090b] font-semibold"
-                            : done
-                            ? "text-[#09090b]/70"
-                            : "text-[#55555c]/60"
-                        }`}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={`w-2 h-2 rounded-full shrink-0 ${
-                            done || active
-                              ? "bg-[#09090b]"
-                              : "border-[1.5px] border-[#09090b]/35 bg-transparent"
-                          }`}
-                        />
-                        <span>{step.label}</span>
-                      </li>
-                    );
-                  })}
-                </ol>
+              <div className="mt-5 py-2 flex flex-col items-center" role="status" aria-live="polite">
+                <PaperPrismLoader
+                  size={80}
+                  label={jobStageLabel || "Downloading PDF…"}
+                  sublabel={`Step ${jobStepIdx + 1} of ${STAGE_STEPS.length} · Turning this paper into warm audio chapters`}
+                />
+                <div className="mt-5 w-full">
+                  <div className="h-[8px] w-full rounded-full border-[1.5px] border-[#09090b] bg-white overflow-hidden">
+                    <div
+                      className="h-full bg-[#09090b] transition-all duration-300"
+                      style={{
+                        width: `${Math.round(((jobStepIdx + 1) / STAGE_STEPS.length) * 100)}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="mt-2 flex items-center justify-between text-[11px] text-[#55555c] tabular-nums">
+                    <span>{STAGE_STEPS[jobStepIdx]?.label || "Working…"}</span>
+                    <span>
+                      {jobStepIdx + 1} / {STAGE_STEPS.length}
+                    </span>
+                  </div>
+                </div>
               </div>
             ) : (
               <form onSubmit={handleIngestSubmit} className="mt-5">
@@ -1386,25 +1380,32 @@ export default function LibraryPage() {
                 )}
 
                 {modalError && (
-                  <p role="alert" className="mt-3 text-[13px] text-[#991b1b] m-0">
+                  <div
+                    role="alert"
+                    className="mt-4 p-3.5 rounded-[12px] border-[1.5px] border-[#09090b] bg-[#ffe083] text-[13px] leading-[1.5] text-[#09090b]"
+                  >
                     {modalError}
-                  </p>
+                  </div>
                 )}
 
                 <div className="mt-5 flex items-center justify-end gap-2.5">
                   <button
                     type="button"
                     onClick={closeAddModal}
-                    className="px-4 py-2 rounded-[10px] border-[1.5px] border-[#09090b]/30 bg-transparent text-[#09090b] text-[13px] font-medium cursor-pointer"
+                    className="px-4 py-2 rounded-[10px] border-[1.5px] border-[#09090b] bg-[#fdf9ef] hover:bg-white text-[#09090b] text-[13px] font-medium cursor-pointer transition-colors"
                   >
-                    Band karo
+                    {modalError ? "Try another" : "Cancel"}
                   </button>
                   <button
                     type="submit"
                     disabled={serverStatus === "checking"}
                     className="px-5 py-2 rounded-[10px] border-[1.5px] border-[#09090b] bg-[#09090b] text-[#fdf9ef] pp-serif text-[15px] cursor-pointer disabled:opacity-50"
                   >
-                    {serverStatus === "checking" ? "Checking…" : "Sunao yaar"}
+                    {serverStatus === "checking"
+                      ? "Checking…"
+                      : modalError
+                      ? "Try again"
+                      : "Start narration"}
                   </button>
                 </div>
               </form>
