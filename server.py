@@ -537,7 +537,7 @@ def _generate_read_lang(
     cache_key = hashlib.sha256(
         json.dumps(
             {
-                "v": 4,
+                "v": 5,
                 "title": title,
                 "section": section,
                 "text": text,
@@ -566,10 +566,11 @@ def _generate_read_lang(
         else ""
     )
     chill_extra = (
-        "\nCHILL NONCHALANT DELIVERY STYLE:\n"
-        "- Sound like a super-sharp, laid-back friend chatting over late-night chai — NEVER like a textbook read-out.\n"
-        "- Structure into 3 crisp conversational beats (1. casual hook like 'अरे सुनो...' or 'Wait...', 2. the core insight, 3. a relaxed everyday punchline).\n"
-        "- Short natural fragments, light '...' hesitation before a reveal, zero stiff words like 'Furthermore' or 'In conclusion'.\n"
+        "\nHIGH-RETENTION HOOKED DELIVERY STYLE (Two Minute Papers / NotebookLM / Pocket FM psychology):\n"
+        "- Win the first 3 seconds with a sharp curiosity hook (pattern interrupt, surprising contrast, or bold question).\n"
+        "- Sound energetic, sharp, and effortlessly conversational — NEVER sluggish, NEVER like a textbook read-out.\n"
+        "- Structure into 3 crisp beats: (1) punchy curiosity hook, (2) clear 'cognitive speed bump' core insight, (3) vivid everyday punchline.\n"
+        "- Use short, rhythmic spoken sentences, '...' right before the twist, and zero stiff words like 'Furthermore' or 'In conclusion'.\n"
         if vibe_mode == "chill"
         else ""
     )
@@ -641,10 +642,15 @@ def _generate_read_lang(
     else:
         beat_texts = [script]
 
+    # Psychoacoustic 3-beat arc (prevents neural habituation — inspired by Two Minute Papers & Pocket FM):
+    # Beat 1: brisk curiosity hook (1.11x, +0.05 pitch) -> wins the first 3 seconds
+    # Beat 2: cognitive speed bump (1.00x, -0.02 pitch) -> forces attention onto the core concept
+    # Beat 3: energetic punchline (1.08x, +0.04 pitch, <happy>) -> memorable resolution
+    base_pace = max(1.00, pros["pace"])
     chill_arcs = [
-        {"pace": max(0.88, pros["pace"] - 0.03), "pitch": -0.03, "loudness": 0.97, "tag": ""},
-        {"pace": min(1.03, pros["pace"] + 0.03), "pitch": 0.02, "loudness": 1.04, "tag": "<happy>" if not calm else ""},
-        {"pace": max(0.89, pros["pace"] - 0.02), "pitch": -0.03, "loudness": 0.96, "tag": ""},
+        {"pace": min(1.14, round(base_pace + 0.10, 2)), "pitch": 0.05, "loudness": 1.04, "tag": ""},
+        {"pace": min(1.04, round(base_pace - 0.01, 2)), "pitch": -0.02, "loudness": 1.00, "tag": ""},
+        {"pace": min(1.12, round(base_pace + 0.08, 2)), "pitch": 0.04, "loudness": 1.06, "tag": "<happy>" if not calm else ""},
     ]
 
     def _synth_beat(beat_text: str, speaker_id: str, m_id: str, arc: dict) -> bytes:

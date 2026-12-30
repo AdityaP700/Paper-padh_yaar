@@ -246,6 +246,8 @@ function ReaderPageInner() {
   const [micRecording, setMicRecording] = useState(false);
   const [micBusy, setMicBusy] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [voiceMenuOpen, setVoiceMenuOpen] = useState(false);
   const [flashcardOpen, setFlashcardOpen] = useState(false);
   const [tourStep, setTourStep] = useState<number | null>(null);
   const [toastMsg, setToastMsg] = useState("");
@@ -315,6 +317,8 @@ function ReaderPageInner() {
   const lastSavedSecRef = useRef(-1);
   const playheadsRef = useRef<Record<string, number>>({});
   const popoverRef = useRef<HTMLDivElement | null>(null);
+  const optionsMenuRef = useRef<HTMLDivElement | null>(null);
+  const voiceMenuRef = useRef<HTMLDivElement | null>(null);
   const activeIdeaBtnRef = useRef<HTMLButtonElement | null>(null);
 
   readLangRef.current = readLang;
@@ -539,6 +543,23 @@ function ReaderPageInner() {
     document.addEventListener("mousedown", onPointerDown);
     return () => document.removeEventListener("mousedown", onPointerDown);
   }, [tapOpen]);
+
+  // Click outside Options or Voice Studio popover closes them cleanly
+  useEffect(() => {
+    if (!optionsOpen && !voiceMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (optionsOpen && !optionsMenuRef.current?.contains(target)) {
+        setOptionsOpen(false);
+      }
+      if (voiceMenuOpen && !voiceMenuRef.current?.contains(target)) {
+        setVoiceMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [optionsOpen, voiceMenuOpen]);
 
   const currentPiece = paper?.pieces[idx] ?? null;
 
@@ -1101,28 +1122,35 @@ function ReaderPageInner() {
     [playing, stopAllAudio, announce]
   );
 
-  const handleToggleVibe = useCallback(() => {
-    const next: ReadVibe = vibeRef.current === "chill" ? "classic" : "chill";
-    try {
-      if (typeof window !== "undefined") {
-        window.localStorage.setItem("ppy:vibe", next);
+  const handleSelectVibe = useCallback(
+    (next: ReadVibe) => {
+      if (vibeRef.current === next) return;
+      try {
+        if (typeof window !== "undefined") {
+          window.localStorage.setItem("ppy:vibe", next);
+        }
+      } catch {
+        // ignore storage errors
       }
-    } catch {
-      // ignore storage errors
-    }
-    setLangError("");
-    const wasPlaying = playing || Boolean(audioRef.current && !audioRef.current.paused);
-    stopAllAudio();
-    setCurrentTime(0);
-    autoPlayAfterLangRef.current = wasPlaying;
-    setVibe(next);
-    playToggleTone(next === "chill", !calmRef.current && readSfxEnabled());
-    showToast(
-      next === "chill"
-        ? "Simran Chill mode ON — 3-beat nonchalant delivery"
-        : "Classic mode ON — standard narration"
-    );
-  }, [playing, stopAllAudio, showToast]);
+      setLangError("");
+      const wasPlaying = playing || Boolean(audioRef.current && !audioRef.current.paused);
+      stopAllAudio();
+      setCurrentTime(0);
+      autoPlayAfterLangRef.current = wasPlaying;
+      setVibe(next);
+      playToggleTone(next === "chill", !calmRef.current && readSfxEnabled());
+      showToast(
+        next === "chill"
+          ? "Hooked · Simran ON — energetic 3-beat cadence"
+          : "Classic · Aarya ON — warm steady narration"
+      );
+    },
+    [playing, stopAllAudio, showToast]
+  );
+
+  const handleToggleVibe = useCallback(() => {
+    handleSelectVibe(vibeRef.current === "chill" ? "classic" : "chill");
+  }, [handleSelectVibe]);
 
   const dismissRegionHint = useCallback(() => {
     setRegionHint(null);
@@ -2140,6 +2168,16 @@ function ReaderPageInner() {
       const typing = tag === "INPUT" || tag === "TEXTAREA";
 
       if (e.key === "Escape") {
+        if (optionsOpen) {
+          e.preventDefault();
+          setOptionsOpen(false);
+          return;
+        }
+        if (voiceMenuOpen) {
+          e.preventDefault();
+          setVoiceMenuOpen(false);
+          return;
+        }
         if (flashcardOpen) {
           e.preventDefault();
           setFlashcardOpen(false);
@@ -2244,7 +2282,7 @@ function ReaderPageInner() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
-    lettersOn, quizOpen, currentPiece, certaintyGuesses, idx, tapOpen, drawerMode, shortcutsOpen, flashcardOpen, tourStep, closeTour,
+    lettersOn, quizOpen, currentPiece, certaintyGuesses, idx, tapOpen, drawerMode, shortcutsOpen, optionsOpen, voiceMenuOpen, flashcardOpen, tourStep, closeTour,
     handleBack, handleForward, handlePlayPause, handleSeekBy, handleAnswer, handleCertaintyGuess, handleReadQuizAloud, goTo, handleNextHard, handleAudioGuide, toggleMicRecording, toggleCalm, announce,
   ]);
 
@@ -2397,49 +2435,144 @@ function ReaderPageInner() {
               <span className="opacity-40">/</span>
               <span className="text-[#09090b] font-medium truncate max-w-[220px]">{paperTitle}</span>
             </div>
-            <button
-              type="button"
-              onClick={handleAudioGuide}
-              className="pp-toggle-pill"
-              title="Spoken orientation guide (G)"
-            >
-              Guide
-            </button>
-            <button
-              type="button"
-              aria-pressed={audiobook}
-              onClick={toggleAudiobook}
-              className="pp-toggle-pill"
-              title="Auto-play next chapter seamlessly"
-            >
-              Audiobook
-            </button>
-            <button
-              type="button"
-              aria-pressed={calm}
-              onClick={toggleCalm}
-              className="pp-toggle-pill"
-            >
-              Calm
-            </button>
-            <button
-              type="button"
-              aria-pressed={lettersOn}
-              onClick={toggleLetters}
-              className="pp-toggle-pill"
-            >
-              Keys
-            </button>
-            <button
-              type="button"
-              aria-pressed={shortcutsOpen}
-              aria-label="Keyboard shortcuts"
-              title="Keyboard shortcuts (?)"
-              onClick={() => setShortcutsOpen((v) => !v)}
-              className="pp-toggle-pill"
-            >
-              ?
-            </button>
+            <div ref={optionsMenuRef} className="relative">
+              <button
+                type="button"
+                aria-expanded={optionsOpen}
+                aria-haspopup="true"
+                onClick={() => {
+                  setVoiceMenuOpen(false);
+                  setOptionsOpen((v) => !v);
+                }}
+                data-speak="Reader options menu"
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border-[1.5px] border-[#09090b] text-[12px] font-semibold cursor-pointer transition-colors shrink-0 ${
+                  optionsOpen
+                    ? "bg-[#09090b] text-[#fdf9ef]"
+                    : "bg-[#fdf9ef] text-[#09090b] hover:bg-white"
+                }`}
+              >
+                <span>Options</span>
+                <span aria-hidden="true" className="text-[10px] leading-none">
+                  ▾
+                </span>
+              </button>
+
+              {optionsOpen && (
+                <div
+                  role="menu"
+                  aria-label="Reader options"
+                  className="absolute right-0 top-full mt-2 z-50 w-[250px] rounded-[16px] border-[1.5px] border-[#09090b] bg-[#fdf9ef] p-2.5 shadow-[0_6px_0_#09090b] text-[#09090b]"
+                >
+                  <div className="flex flex-col gap-1">
+                    <button
+                      type="button"
+                      role="menuitemcheckbox"
+                      aria-checked={audiobook}
+                      onClick={toggleAudiobook}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[10px] bg-transparent hover:bg-white border-0 text-left text-[12.5px] font-medium text-[#09090b] cursor-pointer transition-colors"
+                    >
+                      <span>Audiobook autoplay</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full border-[1.5px] border-[#09090b] text-[10px] font-bold tracking-wide shrink-0 ${
+                          audiobook
+                            ? "bg-[#09090b] text-[#fdf9ef]"
+                            : "bg-white text-[#55555c]"
+                        }`}
+                      >
+                        {audiobook ? "ON" : "OFF"}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitemcheckbox"
+                      aria-checked={calm}
+                      onClick={toggleCalm}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[10px] bg-transparent hover:bg-white border-0 text-left text-[12.5px] font-medium text-[#09090b] cursor-pointer transition-colors"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <span>Calm mode</span>
+                        <span className="text-[10.5px] text-[#55555c] font-semibold">C</span>
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full border-[1.5px] border-[#09090b] text-[10px] font-bold tracking-wide shrink-0 ${
+                          calm
+                            ? "bg-[#09090b] text-[#fdf9ef]"
+                            : "bg-white text-[#55555c]"
+                        }`}
+                      >
+                        {calm ? "ON" : "OFF"}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitemcheckbox"
+                      aria-checked={lettersOn}
+                      onClick={toggleLetters}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[10px] bg-transparent hover:bg-white border-0 text-left text-[12.5px] font-medium text-[#09090b] cursor-pointer transition-colors"
+                    >
+                      <span>Letter shortcuts</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full border-[1.5px] border-[#09090b] text-[10px] font-bold tracking-wide shrink-0 ${
+                          lettersOn
+                            ? "bg-[#09090b] text-[#fdf9ef]"
+                            : "bg-white text-[#55555c]"
+                        }`}
+                      >
+                        {lettersOn ? "ON" : "OFF"}
+                      </span>
+                    </button>
+                  </div>
+
+                  <hr className="border-0 border-t border-[#09090b]/15 my-1.5" />
+
+                  <div className="flex flex-col gap-1">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setOptionsOpen(false);
+                        handleAudioGuide();
+                      }}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[10px] bg-transparent hover:bg-white border-0 text-left text-[12.5px] font-medium text-[#09090b] cursor-pointer transition-colors"
+                    >
+                      <span>Spoken Audio Guide</span>
+                      <span className="px-1.5 py-0.5 rounded-[6px] border border-[#09090b]/30 bg-white text-[10px] font-semibold text-[#55555c]">
+                        G
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setOptionsOpen(false);
+                        setShortcutsOpen(true);
+                      }}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[10px] bg-transparent hover:bg-white border-0 text-left text-[12.5px] font-medium text-[#09090b] cursor-pointer transition-colors"
+                    >
+                      <span>Keyboard shortcuts</span>
+                      <span className="px-1.5 py-0.5 rounded-[6px] border border-[#09090b]/30 bg-white text-[10px] font-semibold text-[#55555c]">
+                        ?
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setOptionsOpen(false);
+                        startTour();
+                      }}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[10px] bg-transparent hover:bg-white border-0 text-left text-[12.5px] font-medium text-[#09090b] cursor-pointer transition-colors"
+                    >
+                      <span>Replay guided tour</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         }
       />
@@ -2581,37 +2714,18 @@ function ReaderPageInner() {
                   </span>
                 </p>
 
-                <div
-                  role="group"
-                  aria-label="Reading language and voice style"
-                  className="inline-flex flex-wrap items-center gap-1.5"
-                >
-                  {READ_LANGS.map((lang) => {
-                    const isActive = readLang === lang.code;
-                    return (
-                      <button
-                        key={lang.code}
-                        type="button"
-                        aria-pressed={isActive}
-                        data-speak={lang.speakLabel}
-                        onClick={() => handleSelectReadLang(lang.code)}
-                        className={`px-2.5 py-0.5 rounded-full border-[1.5px] border-[#09090b] text-[11px] font-semibold leading-snug cursor-pointer transition-colors ${
-                          isActive
-                            ? "bg-[#09090b] text-[#fdf9ef]"
-                            : "bg-[#fdf9ef] text-[#09090b] hover:bg-white"
-                        }`}
-                      >
-                        {lang.label}
-                      </button>
-                    );
-                  })}
+                <div ref={voiceMenuRef} className="relative">
                   <button
                     type="button"
-                    aria-pressed={vibe === "chill"}
-                    data-speak="Toggle Simran chill nonchalant voice mode"
-                    onClick={handleToggleVibe}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border-[1.5px] border-[#09090b] text-[11px] font-semibold leading-snug cursor-pointer transition-colors ${
-                      vibe === "chill"
+                    aria-expanded={voiceMenuOpen}
+                    aria-haspopup="true"
+                    data-speak="Open voice and language studio"
+                    onClick={() => {
+                      setOptionsOpen(false);
+                      setVoiceMenuOpen((v) => !v);
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border-[1.5px] border-[#09090b] text-[12px] font-semibold leading-snug cursor-pointer transition-colors ${
+                      voiceMenuOpen
                         ? "bg-[#09090b] text-[#fdf9ef]"
                         : "bg-[#fdf9ef] text-[#09090b] hover:bg-white"
                     }`}
@@ -2619,11 +2733,127 @@ function ReaderPageInner() {
                     {vibe === "chill" && (
                       <span
                         aria-hidden="true"
-                        className="w-[6px] h-[6px] rounded-full bg-[#ffe083] shrink-0"
+                        className="w-[6px] h-[6px] rounded-full bg-[#ffe083] border border-[#09090b]/40 shrink-0"
                       />
                     )}
-                    <span>Chill · Simran</span>
+                    <span>
+                      {readLang === "ta-IN"
+                        ? "Gokul · தமிழ்"
+                        : readLang === "bn-IN"
+                        ? "Aarya · বাংলা"
+                        : readLang === "te-IN"
+                        ? "Kavitha · తెలుగు"
+                        : vibe === "chill"
+                        ? "Simran · Hinglish"
+                        : "Aarya · Hinglish"}
+                    </span>
+                    <span aria-hidden="true" className="text-[10px] leading-none">
+                      ▾
+                    </span>
                   </button>
+
+                  {voiceMenuOpen && (
+                    <div
+                      role="dialog"
+                      aria-label="Voice and language settings"
+                      className="absolute right-0 top-full mt-2 z-50 w-[280px] rounded-[16px] border-[1.5px] border-[#09090b] bg-[#fdf9ef] p-3.5 shadow-[0_6px_0_#09090b] text-[#09090b]"
+                    >
+                      <p className="pp-meta m-0 text-[#55555c]">LANGUAGE</p>
+                      <div className="mt-2 grid grid-cols-2 gap-1.5">
+                        {READ_LANGS.map((lang) => {
+                          const isActive = readLang === lang.code;
+                          return (
+                            <button
+                              key={lang.code}
+                              type="button"
+                              aria-pressed={isActive}
+                              data-speak={lang.speakLabel}
+                              onClick={() => {
+                                handleSelectReadLang(lang.code);
+                                setVoiceMenuOpen(false);
+                              }}
+                              className={`px-3 py-2 rounded-[10px] border-[1.5px] border-[#09090b] text-[12px] font-semibold leading-snug cursor-pointer transition-colors ${
+                                isActive
+                                  ? "bg-[#09090b] text-[#fdf9ef]"
+                                  : "bg-white text-[#09090b] hover:bg-[#ffe083]"
+                              }`}
+                            >
+                              {lang.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <hr className="border-0 border-t border-[#09090b]/15 my-3" />
+
+                      <p className="pp-meta m-0 text-[#55555c]">DELIVERY STYLE</p>
+                      <div className="mt-2 flex flex-col gap-1.5">
+                        <button
+                          type="button"
+                          aria-pressed={vibe === "chill"}
+                          data-speak="Select Hooked Simran energetic 3-beat cadence"
+                          onClick={() => {
+                            handleSelectVibe("chill");
+                            setVoiceMenuOpen(false);
+                          }}
+                          className={`w-full text-left px-3 py-2 rounded-[10px] border-[1.5px] border-[#09090b] cursor-pointer transition-colors ${
+                            vibe === "chill"
+                              ? "bg-[#09090b] text-[#fdf9ef]"
+                              : "bg-white text-[#09090b] hover:bg-[#ffe083]"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[12.5px] font-semibold">Hooked · Simran</span>
+                            {vibe === "chill" && (
+                              <span
+                                aria-hidden="true"
+                                className="w-[7px] h-[7px] rounded-full bg-[#ffe083] shrink-0"
+                              />
+                            )}
+                          </div>
+                          <p
+                            className={`mt-0.5 mb-0 text-[11px] ${
+                              vibe === "chill" ? "text-[#fdf9ef]/80" : "text-[#55555c]"
+                            }`}
+                          >
+                            Energetic 3-beat cadence (1.1×)
+                          </p>
+                        </button>
+
+                        <button
+                          type="button"
+                          aria-pressed={vibe === "classic"}
+                          data-speak="Select Classic Aarya warm steady narration"
+                          onClick={() => {
+                            handleSelectVibe("classic");
+                            setVoiceMenuOpen(false);
+                          }}
+                          className={`w-full text-left px-3 py-2 rounded-[10px] border-[1.5px] border-[#09090b] cursor-pointer transition-colors ${
+                            vibe === "classic"
+                              ? "bg-[#09090b] text-[#fdf9ef]"
+                              : "bg-white text-[#09090b] hover:bg-[#ffe083]"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[12.5px] font-semibold">Classic · Aarya</span>
+                            {vibe === "classic" && (
+                              <span
+                                aria-hidden="true"
+                                className="w-[7px] h-[7px] rounded-full bg-[#ffe083] shrink-0"
+                              />
+                            )}
+                          </div>
+                          <p
+                            className={`mt-0.5 mb-0 text-[11px] ${
+                              vibe === "classic" ? "text-[#fdf9ef]/80" : "text-[#55555c]"
+                            }`}
+                          >
+                            Warm steady narration
+                          </p>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -2695,24 +2925,6 @@ function ReaderPageInner() {
                     Use Hinglish
                   </button>
                 </div>
-              )}
-
-              {!langLoading && !langError && (readLang !== "en-IN" || vibe === "chill") && activeLangClip && (
-                <p className="mt-2 mb-0 text-[11px] text-[#55555c] tabular-nums">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-[#09090b]/25 bg-white text-[#09090b]/80">
-                    <span>
-                      {activeLangClip.voice?.toLowerCase().includes("simran")
-                        ? "Simran · 3-beat chill"
-                        : (activeLangClip.voice || activeLangMeta.name).replace(/aparna/gi, "Aarya")}
-                    </span>
-                    {typeof activeLangClip.prosody?.pace === "number" && (
-                      <>
-                        <span className="opacity-40">·</span>
-                        <span>pace {activeLangClip.prosody.pace.toFixed(2)}×</span>
-                      </>
-                    )}
-                  </span>
-                </p>
               )}
 
               {/* Newsreader 40px sentence: word-by-word yellow #f2c230 underline synced to speech energy */}
@@ -3152,7 +3364,7 @@ function ReaderPageInner() {
                 </div>
               )}
 
-              {/* Buttons: Aage badho (solid ink) + Samjha nahi + Ask a doubt + 2-Host Podcast */}
+              {/* Buttons: 4 crisp balanced actions — Next (solid ink), Samjha nahi, Ask & Podcast, Visual Flashcard (butter) */}
               <div
                 className={`mt-6 flex flex-wrap items-center gap-3 ${
                   tourStep === 3
@@ -3179,25 +3391,16 @@ function ReaderPageInner() {
                 </button>
                 <button
                   type="button"
-                  aria-expanded={drawerMode === "doubt"}
+                  aria-expanded={drawerMode !== null}
+                  data-speak="Open Ask a doubt and 2-Host Podcast drawer"
+                  title="Ask a doubt (A) or 2-Host Podcast"
                   onClick={() => {
                     setShortcutsOpen(false);
-                    setDrawerMode((prev) => (prev === "doubt" ? null : "doubt"));
+                    setDrawerMode((prev) => (prev !== null ? null : "doubt"));
                   }}
                   className="px-5 py-2.5 rounded-[10px] bg-transparent text-[#09090b] pp-serif text-[16px] border-[1.5px] border-[#09090b] cursor-pointer"
                 >
-                  {copy.askDoubt}
-                </button>
-                <button
-                  type="button"
-                  aria-expanded={drawerMode === "podcast"}
-                  onClick={() => {
-                    setShortcutsOpen(false);
-                    setDrawerMode((prev) => (prev === "podcast" ? null : "podcast"));
-                  }}
-                  className="px-5 py-2.5 rounded-[10px] bg-transparent text-[#09090b] pp-serif text-[16px] border-[1.5px] border-[#09090b] cursor-pointer"
-                >
-                  {copy.podcast}
+                  {readLang === "en-IN" ? "Ask & Podcast" : copy.askDoubt}
                 </button>
                 <button
                   type="button"
