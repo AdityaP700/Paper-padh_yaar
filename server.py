@@ -31,7 +31,7 @@ from app.languages import (
     get_lang_profile,
     prosody_for,
 )
-from app.language_qa import detect_audio_artifacts, lint_naturalness, prism_naturalness
+from app.language_qa import detect_audio_artifacts, lint_naturalness, normalize_for_tts, prism_naturalness
 from app.speakable import problems as speakable_problems
 
 FRONTEND_OUT = ROOT / "frontend" / "out"
@@ -540,7 +540,7 @@ def _generate_read_lang(
     cache_key = hashlib.sha256(
         json.dumps(
             {
-                "v": 6,
+                "v": 7,
                 "title": title,
                 "section": section,
                 "text": text,
@@ -568,8 +568,9 @@ def _generate_read_lang(
     # Each chapter plays a distinct story role so it NEVER sounds like the same template repeated 6 times.
     if piece_index == 0:
         arc_role = (
-            f"CHAPTER 1 OF {total_pieces} (THE COLD OPEN): Introduce yourself casually ('Hey, {host_name} here...') "
-            f"and hook the listener into what '{title}' is really about in 1 punchy breath, then deliver the first big discovery."
+            f"CHAPTER 1 OF {total_pieces} (WARM COLD OPEN): Start with a genuinely warm, welcoming human intro — "
+            f"like 'Hey there, I am {host_name}, and today we are diving into {title}...' — "
+            "then smoothly flow into the first big discovery with warmth and curiosity."
         )
     elif piece_index >= max(1, total_pieces - 1):
         arc_role = (
@@ -664,30 +665,18 @@ def _generate_read_lang(
     expressive = is_expressive_model(model)
     limit = EXPRESSIVE_LIMIT if expressive else FLASH_LIMIT
 
-    # Build beat list: in Chill mode, split into up to 3 micro-prosody beats (hook -> insight -> landing)
-    # with safe pitch bounds (>= -0.04) so neural TTS never stretches sibilants ('ssssshhhhh').
-    raw_sents = [s.strip() for s in re.split(r"(?<=[.!?।])\s+", script) if s.strip()]
-    if vibe_mode == "chill" and len(raw_sents) >= 3:
-        mid = max(1, len(raw_sents) // 2)
-        beat_texts = [
-            raw_sents[0],
-            " ".join(raw_sents[1:mid + 1]),
-            " ".join(raw_sents[mid + 1:]),
-        ]
-        beat_texts = [b for b in beat_texts if b.strip()]
-    else:
-        beat_texts = [script]
-
-    # Psychoacoustic 3-beat arc (prevents neural habituation — inspired by Two Minute Papers & Pocket FM):
-    # Beat 1: brisk curiosity hook (1.11x, +0.05 pitch) -> wins the first 3 seconds
-    # Beat 2: cognitive speed bump (1.00x, -0.02 pitch) -> forces attention onto the core concept
-    # Beat 3: energetic punchline (1.08x, +0.04 pitch, <happy>) -> memorable resolution
-    base_pace = max(1.00, pros["pace"])
-    chill_arcs = [
-        {"pace": min(1.14, round(base_pace + 0.10, 2)), "pitch": 0.05, "loudness": 1.04, "tag": ""},
-        {"pace": min(1.04, round(base_pace - 0.01, 2)), "pitch": -0.02, "loudness": 1.00, "tag": ""},
-        {"pace": min(1.12, round(base_pace + 0.08, 2)), "pitch": 0.04, "loudness": 1.06, "tag": "<happy>" if not calm else ""},
-    ]
+    # Zero-seam single-take synthesis (NotebookLM continuity principle):
+    # When a chapter fits in 1 expressive TTS request (<= 450 chars), synthesize it as ONE continuous
+    # studio take with warm steady timbre so there are ZERO splice breaks or pitch jumps,
+    # while upstream normalize_for_tts() ensures acronyms like "LoRA" are spoken smoothly as "Lora".
+    tts_script = normalize_for_tts(script)
+    base_pace = max(1.02, pros["pace"])
+    single_arc = {
+        "pace": min(1.08, round(base_pace + 0.04, 2)) if vibe_mode == "chill" else pros["pace"],
+        "pitch": 0.01 if vibe_mode == "chill" else pros["pitch"],
+        "loudness": 1.02 if not calm else 0.92,
+        "tag": "<happy>" if (vibe_mode == "chill" and not calm and piece_index == 0) else (pros["tag"] if not calm else ""),
+    }
 
     def _synth_beat(beat_text: str, speaker_id: str, m_id: str, arc: dict) -> bytes:
         m_expr = is_expressive_model(m_id)
@@ -695,9 +684,10 @@ def _generate_read_lang(
         m_limit = EXPRESSIVE_LIMIT if m_expr else FLASH_LIMIT
         parts = split_sentences(beat_text, m_limit - len(m_tag)) if len(beat_text) > (m_limit - len(m_tag)) else [beat_text]
         sub_clips = []
-        for p in parts:
+        for idx_p, p in enumerate(parts):
+            tag_here = m_tag if idx_p == 0 else ""
             body = {
-                "text": (m_tag + p) if m_tag else p,
+                "text": (tag_here + p) if tag_here else p,
                 "language_code": tts_lang,
                 "model": m_id,
                 "speaker": speaker_id,
@@ -716,7 +706,7 @@ def _generate_read_lang(
                 clean_body = dict(body)
                 clean_body["text"] = p  # drop emotion/sound tag
                 clean_body["pitch"] = 0.0
-                clean_body["pace"] = max(0.95, min(1.02, clean_body["pace"]))
+                clean_body["pace"] = max(0.98, min(1.04, clean_body["pace"]))
                 try:
                     wav2, _ = sarvam.tts(clean_body)
                     if len(detect_audio_artifacts(wav2, p)) < len(artifacts):
@@ -728,12 +718,7 @@ def _generate_read_lang(
 
     def _synth_with_speaker(speaker_id: str, use_model: str | None = None) -> bytes:
         m_id = use_model or model
-        clips = []
-        for i, bt in enumerate(beat_texts):
-            arc = chill_arcs[min(i, len(chill_arcs) - 1)] if vibe_mode == "chill" else pros
-            clips.append(_synth_beat(bt, speaker_id, m_id, arc))
-        gap = 115 if vibe_mode == "chill" else 200
-        return clips[0] if len(clips) == 1 else join_wavs(clips, gap_ms=gap)
+        return _synth_beat(tts_script, speaker_id, m_id, single_arc)
 
     used_speaker = target_speaker
     wav_bytes = None

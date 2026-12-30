@@ -244,3 +244,40 @@ def detect_audio_artifacts(wav_bytes: bytes, text: str = "") -> list[str]:
         issues.append(f"dead_air_gap ({max_silence_run * 50}ms)")
     return issues
 
+
+# Upstream TTS pronunciation normalization (NotebookLM pattern):
+# Keeps exact academic spelling on screen while giving the TTS engine natural phonetic forms
+# so mixed-case acronyms like "LoRA" are spoken smoothly as "Lora" instead of stretched "L-O-R-A".
+TTS_PRONUNCIATION_MAP = [
+    (re.compile(r"\bLoRA\b"), "Lora"),
+    (re.compile(r"\bLORA\b"), "Lora"),
+    (re.compile(r"\bRoBERTa\b"), "Roberta"),
+    (re.compile(r"\bDeBERTa\b"), "Deberta"),
+    (re.compile(r"\bPaLM\b"), "Palm"),
+    (re.compile(r"\bLaMDA\b"), "Lambda"),
+    (re.compile(r"\bResNet\b"), "Res-net"),
+    (re.compile(r"\bFlashAttention\b"), "Flash Attention"),
+    (re.compile(r"\bCoT\b"), "Chain of Thought"),
+    (re.compile(r"\bGPT-(\d+)\b"), r"G P T \1"),
+    (re.compile(r"\bGPT\b"), "G P T"),
+    (re.compile(r"\bLLMs\b"), "L L Ms"),
+    (re.compile(r"\bLLM\b"), "L L M"),
+    (re.compile(r"\bGPUs\b"), "G P Us"),
+    (re.compile(r"\bGPU\b"), "G P U"),
+    (re.compile(r"\bTPUs\b"), "T P Us"),
+    (re.compile(r"\bTPU\b"), "T P U"),
+    (re.compile(r"\bNLP\b"), "N L P"),
+    (re.compile(r"\bRAG\b"), "Rag"),
+    (re.compile(r"\bDPO\b"), "D P O"),
+    (re.compile(r"\bDDPM\b"), "D D P M"),
+]
+
+
+def normalize_for_tts(text: str) -> str:
+    """Apply pronunciation-safe normalizations only to the string sent to TTS (UI keeps original spelling)."""
+    out = text or ""
+    for pat, repl in TTS_PRONUNCIATION_MAP:
+        out = pat.sub(repl, out)
+    return out
+
+
