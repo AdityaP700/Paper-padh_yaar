@@ -25,6 +25,7 @@ import {
   writePrefs,
   writeProgress,
 } from "@/lib/audio";
+import { getOriginalPdfUrl, UI_COPY } from "@/lib/i18n";
 import { playLineTap, playStepBeacon, playToggleTone, readSfxEnabled } from "@/lib/sound";
 
 const IDEA_ICONS: RoughIconName[] = ["ear", "wave", "book"];
@@ -46,7 +47,22 @@ const SLEEP_ANNOUNCE: Record<SleepMode, string> = {
   chapter: "Sleep timer set for end of chapter.",
 };
 
-const DOUBT_CHIPS = ["Iska simple example do", "Ye kyun zaroori hai?"] as const;
+function disposeAudioEl(ref: React.MutableRefObject<HTMLAudioElement | null>) {
+  const el = ref.current;
+  if (!el) return;
+  ref.current = null;
+  el.onended = null;
+  el.onerror = null;
+  el.ontimeupdate = null;
+  el.onloadedmetadata = null;
+  try {
+    el.pause();
+    el.src = "";
+    el.load();
+  } catch {
+    // ignore media teardown errors
+  }
+}
 
 const DOUBT_LOAD_STEPS = [
   "1. Reading this chapter's exact notes",
@@ -273,7 +289,12 @@ function ReaderPageInner() {
   const [sleepMode, setSleepMode] = useState<SleepMode>("off");
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const runRef = useRef(0);
+  const auxAudioRef = useRef<HTMLAudioElement | null>(null);
+  const autoAdvanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const playTokenRef = useRef(0);
+  const goToRef = useRef<
+    ((targetIdx: number, autoPlay: boolean, options?: { pushHistory?: boolean; restorePlayhead?: boolean }) => Promise<void>) | null
+  >(null);
   const rafRef = useRef<number | null>(null);
   const speedRef = useRef(speed);
   const calmRef = useRef(calm);
@@ -311,28 +332,22 @@ function ReaderPageInner() {
     [announce]
   );
 
-  const stopAudio = useCallback(() => {
-    runRef.current += 1;
+  const stopAllAudio = useCallback(() => {
+    playTokenRef.current += 1;
+    autoPlayAfterLangRef.current = false;
+    if (autoAdvanceTimerRef.current !== null) {
+      clearTimeout(autoAdvanceTimerRef.current);
+      autoAdvanceTimerRef.current = null;
+    }
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.onended = null;
-      audioRef.current.onerror = null;
-      audioRef.current.ontimeupdate = null;
-      audioRef.current = null;
-    }
-    if (doubtAudioRef.current) {
-      doubtAudioRef.current.pause();
-      doubtAudioRef.current = null;
-    }
-    if (podcastAudioRef.current) {
-      podcastAudioRef.current.pause();
-      podcastAudioRef.current = null;
-      setPodcastPlaying(false);
-    }
+    disposeAudioEl(audioRef);
+    disposeAudioEl(auxAudioRef);
+    disposeAudioEl(doubtAudioRef);
+    disposeAudioEl(podcastAudioRef);
+    setPodcastPlaying(false);
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       try {
         window.speechSynthesis.cancel();
@@ -395,7 +410,7 @@ function ReaderPageInner() {
 
     return () => {
       alive = false;
-      stopAudio();
+      stopAllAudio();
       if (sleepTimerRef.current) {
         clearTimeout(sleepTimerRef.current);
         sleepTimerRef.current = null;
@@ -423,7 +438,7 @@ function ReaderPageInner() {
     if (prevPiece) {
       playheadsRef.current[prevPiece.id] = currentTimeRef.current;
     }
-    stopAudio();
+    stopAllAudio();
     setInlineNote("");
     setAudioFailed(false);
     setTapOpen(false);
@@ -437,14 +452,17 @@ function ReaderPageInner() {
     setCurrentTime(restored);
     lastSavedSecRef.current = Math.floor(restored);
     writeProgress(paper.id, { i: clamped, t: restored, score });
-  }, [paramIndex, paper, idx, stopAudio, score]);
+  }, [paramIndex, paper, idx, stopAllAudio, score]);
 
   // Persist prefs & apply live volume/playbackRate
   useEffect(() => {
     writePrefs({ calm, lettersOn, speed, audiobook });
-    if (audioRef.current) {
-      audioRef.current.playbackRate = speed;
-      audioRef.current.volume = calm ? 0.65 : 1.0;
+    const vol = calm ? 0.65 : 1.0;
+    for (const el of [audioRef.current, auxAudioRef.current, doubtAudioRef.current, podcastAudioRef.current]) {
+      if (el) {
+        el.playbackRate = speed;
+        el.volume = vol;
+      }
     }
   }, [calm, lettersOn, speed, audiobook]);
 
@@ -481,15 +499,7 @@ function ReaderPageInner() {
     const ms = sleepMode === "5m" ? 5 * 60_000 : 10 * 60_000;
     sleepTimerRef.current = setTimeout(() => {
       sleepTimerRef.current = null;
-      runRef.current += 1;
-      if (rafRef.current !== null) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
-      if (audioRef.current) {
-        audioRef.current.pause();
-      }
-      setPlaying(false);
+      stopAllAudio();
       setSleepMode("off");
       announce("Sleep timer finished. Playback paused.");
     }, ms);
@@ -499,7 +509,7 @@ function ReaderPageInner() {
         sleepTimerRef.current = null;
       }
     };
-  }, [sleepMode, announce]);
+  }, [sleepMode, announce, stopAllAudio]);
 
   // Scroll active idea into view inside left card on every idea change
   useEffect(() => {
@@ -530,6 +540,7 @@ function ReaderPageInner() {
         savedLang = window.localStorage.getItem("ppy:read_lang");
         if (isReadLangCode(savedLang)) {
           setReadLang(savedLang);
+          setPodcastLang(savedLang);
         }
       }
     } catch {
@@ -673,8 +684,8 @@ function ReaderPageInner() {
       overridePeaks?: number[],
       overrideDuration?: number
     ): Promise<boolean> => {
-      stopAudio();
-      const myRun = runRef.current;
+      stopAllAudio();
+      const myToken = playTokenRef.current;
       const audioKey = (calmRef.current && clip.calm) || clip.audio || "";
       if (!audioKey) {
         setAudioFailed(true);
@@ -695,7 +706,7 @@ function ReaderPageInner() {
         setClipPeaks(peaksData.peaks[audioKey]);
       } else {
         decodePeaksFromUrl(url, 200).then((p) => {
-          if (runRef.current === myRun) setClipPeaks(p);
+          if (playTokenRef.current === myToken) setClipPeaks(p);
         });
       }
       if (overrideDuration && overrideDuration > 0) {
@@ -709,14 +720,14 @@ function ReaderPageInner() {
         a.volume = calmRef.current ? 0.65 : 1.0;
 
         const tick = () => {
-          if (runRef.current !== myRun) return;
+          if (playTokenRef.current !== myToken || audioRef.current !== a) return;
           setCurrentTime(a.currentTime);
           if (Number.isFinite(a.duration) && a.duration > 0) setDuration(a.duration);
           if (!a.paused && !a.ended) rafRef.current = requestAnimationFrame(tick);
         };
 
         a.onloadedmetadata = () => {
-          if (runRef.current !== myRun) return;
+          if (playTokenRef.current !== myToken || audioRef.current !== a) return;
           if (Number.isFinite(a.duration) && a.duration > 0) {
             setDuration(a.duration);
             if (startAtSec > 0 && startAtSec < a.duration) {
@@ -726,17 +737,24 @@ function ReaderPageInner() {
           }
         };
         a.ontimeupdate = () => {
-          if (runRef.current !== myRun) return;
+          if (playTokenRef.current !== myToken || audioRef.current !== a) return;
           setCurrentTime(a.currentTime);
         };
         a.onended = () => {
-          if (runRef.current !== myRun) return resolve(false);
+          if (playTokenRef.current !== myToken) return resolve(false);
+          if (rafRef.current !== null) {
+            cancelAnimationFrame(rafRef.current);
+            rafRef.current = null;
+          }
+          const finalDur = Number.isFinite(a.duration) && a.duration > 0 ? a.duration : duration;
+          disposeAudioEl(audioRef);
           setPlaying(false);
-          setCurrentTime(a.duration || duration);
+          setCurrentTime(finalDur);
           resolve(true);
         };
         a.onerror = () => {
-          if (runRef.current !== myRun) return resolve(false);
+          if (playTokenRef.current !== myToken) return resolve(false);
+          disposeAudioEl(audioRef);
           setPlaying(false);
           setAudioFailed(true);
           announce("audio nahi mila");
@@ -745,8 +763,18 @@ function ReaderPageInner() {
 
         a.play()
           .then(() => {
-            if (runRef.current !== myRun) {
-              a.pause();
+            if (playTokenRef.current !== myToken || audioRef.current !== a) {
+              a.onended = null;
+              a.onerror = null;
+              a.ontimeupdate = null;
+              a.onloadedmetadata = null;
+              try {
+                a.pause();
+                a.src = "";
+                a.load();
+              } catch {
+                // ignore
+              }
               return resolve(false);
             }
             if (startAtSec > 0 && Number.isFinite(a.duration) && startAtSec < a.duration) {
@@ -757,7 +785,8 @@ function ReaderPageInner() {
             rafRef.current = requestAnimationFrame(tick);
           })
           .catch(() => {
-            if (runRef.current === myRun) {
+            if (playTokenRef.current === myToken) {
+              disposeAudioEl(audioRef);
               setPlaying(false);
               announce("Press Play or Space to start audio.");
             }
@@ -765,124 +794,83 @@ function ReaderPageInner() {
           });
       });
     },
-    [base, peaksData, stopAudio, announce, duration]
+    [base, peaksData, stopAllAudio, announce, duration]
   );
 
-  // Sync localized text, peaks, duration & audio whenever readLang, piece, or calm changes
-  useEffect(() => {
-    if (activeClip) return;
-    if (readLang === "en-IN") {
-      langReqRef.current += 1;
-      setActiveLangClip(null);
-      setLangLoading(false);
-      setLangError("");
-      if (autoPlayAfterLangRef.current && currentPiece) {
-        autoPlayAfterLangRef.current = false;
-        playClip(currentPiece, 0);
-      }
-      return;
-    }
-    if (!paper || !currentPiece) return;
+  const playAuxClip = useCallback(
+    (clip: ClipRef): Promise<boolean> => {
+      stopAllAudio();
+      const myToken = playTokenRef.current;
+      const audioKey = (calmRef.current && clip.calm) || clip.audio || "";
+      if (!audioKey) return Promise.resolve(false);
+      const isDirect =
+        audioKey.startsWith("data:") ||
+        audioKey.startsWith("blob:") ||
+        audioKey.startsWith("http://") ||
+        audioKey.startsWith("https://");
+      const url = isDirect ? audioKey : `${base}${audioKey}`;
 
-    const key = `${paper.id}:${currentPiece.id}:${readLang}:${calm ? "calm" : "std"}`;
-    const cached = langCacheRef.current[key];
-    if (cached) {
-      langReqRef.current += 1;
-      setActiveLangClip(cached);
-      setActiveAudioUrl(cached.audio);
-      if (cached.peaks.length > 0) setClipPeaks(cached.peaks);
-      if (cached.duration > 0) setDuration(cached.duration);
-      setAudioFailed(false);
-      setLangLoading(false);
-      setLangError("");
-      if (autoPlayAfterLangRef.current) {
-        autoPlayAfterLangRef.current = false;
-        playClip({ text: cached.text, audio: cached.audio }, 0, cached.peaks, cached.duration);
-      }
-      return;
-    }
+      return new Promise((resolve) => {
+        const a = new Audio(url);
+        auxAudioRef.current = a;
+        a.playbackRate = speedRef.current;
+        a.volume = calmRef.current ? 0.65 : 1.0;
 
-    const reqId = ++langReqRef.current;
-    if (audioRef.current) stopAudio();
-    setActiveLangClip(null);
-    setLangLoading(true);
-    setLangError("");
+        a.onended = () => {
+          if (playTokenRef.current !== myToken) return resolve(false);
+          disposeAudioEl(auxAudioRef);
+          setPlaying(false);
+          resolve(true);
+        };
+        a.onerror = () => {
+          if (playTokenRef.current !== myToken) return resolve(false);
+          disposeAudioEl(auxAudioRef);
+          setPlaying(false);
+          resolve(false);
+        };
 
-    fetchLocalizedClip(paper, currentPiece, readLang, calm)
-      .then((entry) => {
-        if (langReqRef.current !== reqId) return;
-        setActiveLangClip(entry);
-        setActiveAudioUrl(entry.audio);
-        if (entry.peaks.length > 0) {
-          setClipPeaks(entry.peaks);
-        } else {
-          decodePeaksFromUrl(entry.audio, 200)
-            .then((p) => {
-              if (langReqRef.current === reqId) setClipPeaks(p);
-            })
-            .catch(() => {});
-        }
-        if (entry.duration > 0) setDuration(entry.duration);
-        setCurrentTime(0);
-        setAudioFailed(false);
-        setLangLoading(false);
-        if (autoPlayAfterLangRef.current) {
-          autoPlayAfterLangRef.current = false;
-          playClip({ text: entry.text, audio: entry.audio }, 0, entry.peaks, entry.duration);
-        }
-      })
-      .catch(() => {
-        if (langReqRef.current !== reqId) return;
-        const shouldAutoPlay = autoPlayAfterLangRef.current;
-        autoPlayAfterLangRef.current = false;
-        setLangLoading(false);
-        setLangError("Live Sarvam voice unavailable — defaulting cleanly to English/Hinglish");
-        if (shouldAutoPlay && currentPiece) {
-          playClip(currentPiece, 0);
-        }
+        a.play()
+          .then(() => {
+            if (playTokenRef.current !== myToken || auxAudioRef.current !== a) {
+              a.onended = null;
+              a.onerror = null;
+              try {
+                a.pause();
+                a.src = "";
+                a.load();
+              } catch {
+                // ignore
+              }
+              return resolve(false);
+            }
+            setPlaying(true);
+          })
+          .catch(() => {
+            if (playTokenRef.current === myToken) {
+              disposeAudioEl(auxAudioRef);
+              setPlaying(false);
+            }
+            resolve(false);
+          });
       });
-  }, [paper, currentPiece, readLang, calm, activeClip, stopAudio, fetchLocalizedClip, playClip]);
-
-  const handleSelectReadLang = useCallback(
-    (code: ReadLangCode) => {
-      try {
-        if (typeof window !== "undefined") {
-          window.localStorage.setItem("ppy:read_lang", code);
-        }
-      } catch {
-        // ignore storage errors
-      }
-      setRegionHint(null);
-      setLangError("");
-      if (code === readLangRef.current) return;
-      const wasPlaying = playing;
-      stopAudio();
-      setCurrentTime(0);
-      autoPlayAfterLangRef.current = wasPlaying;
-      setReadLang(code);
-      const langMeta = READ_LANGS.find((l) => l.code === code);
-      if (langMeta) announce(`Reading language set to ${langMeta.name}.`);
     },
-    [playing, stopAudio, announce]
+    [base, stopAllAudio]
   );
-
-  const dismissRegionHint = useCallback(() => {
-    setRegionHint(null);
-  }, []);
 
   const startQuiz = useCallback(
     async (piece: Piece) => {
       if (!piece.quiz) return;
+      stopAllAudio();
       setQuizOpen(true);
       setQuizPicked(null);
       if (piece.quiz.audio) {
-        await playClip({
+        await playAuxClip({
           text: `${piece.quiz.q} ${piece.quiz.options.map((o, k) => `${k + 1}. ${o}.`).join(" ")}`,
           audio: piece.quiz.audio,
         });
       }
     },
-    [playClip]
+    [stopAllAudio, playAuxClip]
   );
 
   const finishOrRematch = useCallback(
@@ -904,12 +892,189 @@ function ReaderPageInner() {
         });
         return;
       }
-      stopAudio();
+      stopAllAudio();
       setInRematch(false);
       setFinished(true);
     },
-    [paper, inRematch, playClip, startQuiz, stopAudio]
+    [paper, inRematch, playClip, startQuiz, stopAllAudio]
   );
+
+  const handleMainChapterEnded = useCallback(
+    async (piece: Piece, pieceIdx: number, token: number) => {
+      if (playTokenRef.current !== token || !paper) return;
+
+      if (sleepModeRef.current === "chapter") {
+        setSleepMode("off");
+        announce("Sleep timer paused at end of chapter.");
+        return;
+      }
+
+      // If chapter has an unanswered quiz: NEVER auto-advance; stop main audio and open quiz
+      if (piece.quiz && scoreRef.current[piece.id] === undefined) {
+        if (autoAdvanceTimerRef.current !== null) {
+          clearTimeout(autoAdvanceTimerRef.current);
+          autoAdvanceTimerRef.current = null;
+        }
+        await startQuiz(piece);
+        return;
+      }
+
+      if (piece.notes) {
+        const ok = await playGraphNotes(
+          piece.notes,
+          announce,
+          () => playTokenRef.current !== token
+        );
+        if (!ok || playTokenRef.current !== token) return;
+      }
+
+      if (!audiobookRef.current) return;
+
+      if (pieceIdx + 1 >= paper.pieces.length) {
+        finishOrRematch(scoreRef.current);
+        return;
+      }
+
+      if (autoAdvanceTimerRef.current !== null) {
+        clearTimeout(autoAdvanceTimerRef.current);
+      }
+      setInlineNote("Next chapter…");
+      announce("Next chapter…");
+      autoAdvanceTimerRef.current = setTimeout(() => {
+        autoAdvanceTimerRef.current = null;
+        if (playTokenRef.current !== token) return;
+        setInlineNote("");
+        goToRef.current?.(pieceIdx + 1, true);
+      }, 1200);
+    },
+    [paper, announce, startQuiz, finishOrRematch]
+  );
+
+  // Sync localized text, peaks, duration & audio whenever readLang, piece, or calm changes
+  useEffect(() => {
+    if (activeClip) return;
+    if (readLang === "en-IN") {
+      langReqRef.current += 1;
+      setActiveLangClip(null);
+      setLangLoading(false);
+      setLangError("");
+      if (autoPlayAfterLangRef.current && currentPiece) {
+        autoPlayAfterLangRef.current = false;
+        const pieceAtStart = currentPiece;
+        const idxAtStart = idx;
+        playClip(pieceAtStart, 0).then((finishedClip) => {
+          if (finishedClip) handleMainChapterEnded(pieceAtStart, idxAtStart, playTokenRef.current);
+        });
+      }
+      return;
+    }
+    if (!paper || !currentPiece) return;
+
+    const key = `${paper.id}:${currentPiece.id}:${readLang}:${calm ? "calm" : "std"}`;
+    const cached = langCacheRef.current[key];
+    if (cached) {
+      langReqRef.current += 1;
+      setActiveLangClip(cached);
+      setActiveAudioUrl(cached.audio);
+      if (cached.peaks.length > 0) setClipPeaks(cached.peaks);
+      if (cached.duration > 0) setDuration(cached.duration);
+      setAudioFailed(false);
+      setLangLoading(false);
+      setLangError("");
+      if (autoPlayAfterLangRef.current) {
+        autoPlayAfterLangRef.current = false;
+        const pieceAtStart = currentPiece;
+        const idxAtStart = idx;
+        playClip({ text: cached.text, audio: cached.audio }, 0, cached.peaks, cached.duration).then(
+          (finishedClip) => {
+            if (finishedClip) handleMainChapterEnded(pieceAtStart, idxAtStart, playTokenRef.current);
+          }
+        );
+      }
+      return;
+    }
+
+    const reqId = ++langReqRef.current;
+    const shouldAutoPlay = autoPlayAfterLangRef.current;
+    if (audioRef.current) stopAllAudio();
+    if (shouldAutoPlay) autoPlayAfterLangRef.current = true;
+    const reqToken = playTokenRef.current;
+    const pieceAtStart = currentPiece;
+    const idxAtStart = idx;
+    setActiveLangClip(null);
+    setLangLoading(true);
+    setLangError("");
+
+    fetchLocalizedClip(paper, pieceAtStart, readLang, calm)
+      .then((entry) => {
+        if (langReqRef.current !== reqId) return;
+        setActiveLangClip(entry);
+        setActiveAudioUrl(entry.audio);
+        if (entry.peaks.length > 0) {
+          setClipPeaks(entry.peaks);
+        } else {
+          decodePeaksFromUrl(entry.audio, 200)
+            .then((p) => {
+              if (langReqRef.current === reqId) setClipPeaks(p);
+            })
+            .catch(() => {});
+        }
+        if (entry.duration > 0) setDuration(entry.duration);
+        setCurrentTime(0);
+        setAudioFailed(false);
+        setLangLoading(false);
+        if (autoPlayAfterLangRef.current && playTokenRef.current === reqToken) {
+          autoPlayAfterLangRef.current = false;
+          playClip({ text: entry.text, audio: entry.audio }, 0, entry.peaks, entry.duration).then(
+            (finishedClip) => {
+              if (finishedClip) {
+                handleMainChapterEnded(pieceAtStart, idxAtStart, playTokenRef.current);
+              }
+            }
+          );
+        }
+      })
+      .catch(() => {
+        if (langReqRef.current !== reqId) return;
+        const canAutoPlay = autoPlayAfterLangRef.current && playTokenRef.current === reqToken;
+        autoPlayAfterLangRef.current = false;
+        setLangLoading(false);
+        setLangError("Live Sarvam voice unavailable — defaulting cleanly to English/Hinglish");
+        if (canAutoPlay) {
+          playClip(pieceAtStart, 0).then((finishedClip) => {
+            if (finishedClip) handleMainChapterEnded(pieceAtStart, idxAtStart, playTokenRef.current);
+          });
+        }
+      });
+  }, [paper, currentPiece, idx, readLang, calm, activeClip, stopAllAudio, fetchLocalizedClip, playClip, handleMainChapterEnded]);
+
+  const handleSelectReadLang = useCallback(
+    (code: ReadLangCode) => {
+      try {
+        if (typeof window !== "undefined") {
+          window.localStorage.setItem("ppy:read_lang", code);
+        }
+      } catch {
+        // ignore storage errors
+      }
+      setRegionHint(null);
+      setLangError("");
+      setPodcastLang(code);
+      if (code === readLangRef.current) return;
+      const wasPlaying = playing || Boolean(audioRef.current && !audioRef.current.paused);
+      stopAllAudio();
+      setCurrentTime(0);
+      autoPlayAfterLangRef.current = wasPlaying;
+      setReadLang(code);
+      const langMeta = READ_LANGS.find((l) => l.code === code);
+      if (langMeta) announce(`Reading language set to ${langMeta.name}.`);
+    },
+    [playing, stopAllAudio, announce]
+  );
+
+  const dismissRegionHint = useCallback(() => {
+    setRegionHint(null);
+  }, []);
 
   const goTo = useCallback(
     async (
@@ -921,7 +1086,7 @@ function ReaderPageInner() {
 
       if (targetIdx < 0) {
         // From idea 1, back returns to library
-        stopAudio();
+        stopAllAudio();
         router.push("/paper/");
         return;
       }
@@ -944,7 +1109,7 @@ function ReaderPageInner() {
         playheadsRef.current[prevPiece.id] = currentTimeRef.current;
       }
 
-      stopAudio();
+      stopAllAudio();
       setInlineNote("");
       setAudioFailed(false);
       setQuizOpen(false);
@@ -977,12 +1142,12 @@ function ReaderPageInner() {
       let finishedClip = false;
       const targetLang = readLangRef.current;
       if (targetLang !== "en-IN") {
-        const goToRun = runRef.current;
+        const goToToken = playTokenRef.current;
         try {
           setLangLoading(true);
           setLangError("");
           const entry = await fetchLocalizedClip(paper, candidate, targetLang, calmRef.current);
-          if (runRef.current !== goToRun) return;
+          if (playTokenRef.current !== goToToken) return;
           setActiveLangClip(entry);
           setLangLoading(false);
           finishedClip = await playClip(
@@ -992,7 +1157,7 @@ function ReaderPageInner() {
             entry.duration
           );
         } catch {
-          if (runRef.current !== goToRun) return;
+          if (playTokenRef.current !== goToToken) return;
           setLangLoading(false);
           setLangError("Live Sarvam voice unavailable — defaulting cleanly to English/Hinglish");
           finishedClip = await playClip(candidate, savedTime);
@@ -1001,45 +1166,35 @@ function ReaderPageInner() {
         finishedClip = await playClip(candidate, savedTime);
       }
       if (!finishedClip) return;
-      const myRun = runRef.current;
-
-      if (sleepModeRef.current === "chapter") {
-        setSleepMode("off");
-        announce("Sleep timer paused at end of chapter.");
-        return;
-      }
-      if (candidate.quiz && scoreRef.current[candidate.id] === undefined) {
-        await startQuiz(candidate);
-        return;
-      }
-      if (candidate.notes) {
-        const ok = await playGraphNotes(candidate.notes, announce, () => runRef.current !== myRun);
-        if (!ok || runRef.current !== myRun) return;
-      }
-      if (!audiobookRef.current) return;
-
-      if (targetIdx + 1 >= paper.pieces.length) {
-        finishOrRematch(scoreRef.current);
-        return;
-      }
-      setInlineNote("Next chapter…");
-      announce("Next chapter…");
-      await new Promise((r) => setTimeout(r, 1200));
-      if (runRef.current !== myRun) return;
-      setInlineNote("");
-      goTo(targetIdx + 1, true);
+      await handleMainChapterEnded(candidate, targetIdx, playTokenRef.current);
     },
-    [paper, idx, stopAudio, router, finishOrRematch, score, announce, paperParam, legacyMode, isLive, playClip, startQuiz, fetchLocalizedClip]
+    [
+      paper,
+      idx,
+      stopAllAudio,
+      router,
+      finishOrRematch,
+      score,
+      announce,
+      paperParam,
+      legacyMode,
+      isLive,
+      playClip,
+      fetchLocalizedClip,
+      handleMainChapterEnded,
+    ]
   );
+
+  goToRef.current = goTo;
 
   const handleBack = useCallback(() => {
     if (idx <= 0) {
-      stopAudio();
+      stopAllAudio();
       router.push("/paper/");
       return;
     }
     goTo(idx - 1, false, { pushHistory: true, restorePlayhead: true });
-  }, [idx, stopAudio, router, goTo]);
+  }, [idx, stopAllAudio, router, goTo]);
 
   const handleForward = useCallback(() => {
     goTo(idx + 1, true, { pushHistory: true, restorePlayhead: false });
@@ -1048,7 +1203,7 @@ function ReaderPageInner() {
   const handleAnswer = useCallback(
     async (optIdx: number) => {
       if (!currentPiece?.quiz || !paper || quizPicked !== null) return;
-      stopAudio();
+      stopAllAudio();
       setQuizPicked(optIdx);
       const ok = optIdx === currentPiece.quiz.answer;
       playQuizBlip(ok, calmRef.current);
@@ -1063,7 +1218,7 @@ function ReaderPageInner() {
       writeProgress(paper.id, { i: idx, score: nextScore });
 
       const fb = ok ? currentPiece.quiz.right : currentPiece.quiz.wrong;
-      const done = await playClip(fb);
+      const done = await playAuxClip(fb);
       if (!done) return;
 
       if (!inRematch) {
@@ -1087,89 +1242,73 @@ function ReaderPageInner() {
         }
       }
     },
-    [currentPiece, paper, quizPicked, stopAudio, score, inRematch, idx, playClip, goTo, rematchQueue, startQuiz]
+    [currentPiece, paper, quizPicked, stopAllAudio, score, inRematch, idx, playAuxClip, playClip, goTo, rematchQueue, startQuiz]
   );
 
   const handlePlayPause = useCallback(() => {
-    if (!currentPiece || audioFailed || langLoading) return;
-    if (!audioRef.current) {
-      const isMainChapter = !activeClip;
-      const localized =
-        isMainChapter && readLangRef.current !== "en-IN" ? activeLangClipRef.current : null;
-      const clipToPlay: ClipRef = localized
-        ? { text: localized.text, audio: localized.audio }
-        : activeClip || currentPiece;
-      const startSec =
-        isMainChapter && duration > 0 && currentTimeRef.current >= duration - 0.4
-          ? 0
-          : currentTimeRef.current;
-      playClip(
-        clipToPlay,
-        startSec,
-        localized ? localized.peaks : undefined,
-        localized ? localized.duration : undefined
-      ).then(async (finishedClip) => {
-        if (!finishedClip || !isMainChapter || !paper) return;
-        const myRun = runRef.current;
-        if (sleepModeRef.current === "chapter") {
-          setSleepMode("off");
-          announce("Sleep timer paused at end of chapter.");
-          return;
-        }
-        if (currentPiece.quiz && scoreRef.current[currentPiece.id] === undefined) {
-          await startQuiz(currentPiece);
-          return;
-        }
-        if (currentPiece.notes) {
-          const ok = await playGraphNotes(
-            currentPiece.notes,
-            announce,
-            () => runRef.current !== myRun
-          );
-          if (!ok || runRef.current !== myRun) return;
-        }
-        if (!audiobookRef.current) return;
-        if (idx + 1 >= paper.pieces.length) {
-          finishOrRematch(scoreRef.current);
-          return;
-        }
-        setInlineNote("Next chapter…");
-        announce("Next chapter…");
-        await new Promise((r) => setTimeout(r, 1200));
-        if (runRef.current !== myRun) return;
-        setInlineNote("");
-        goTo(idx + 1, true);
-      });
+    const speechSpeaking =
+      typeof window !== "undefined" &&
+      "speechSynthesis" in window &&
+      window.speechSynthesis.speaking;
+    const anyAudioActive =
+      playing ||
+      podcastPlaying ||
+      autoAdvanceTimerRef.current !== null ||
+      Boolean(audioRef.current && !audioRef.current.paused) ||
+      Boolean(auxAudioRef.current && !auxAudioRef.current.paused) ||
+      Boolean(doubtAudioRef.current && !doubtAudioRef.current.paused) ||
+      Boolean(podcastAudioRef.current && !podcastAudioRef.current.paused) ||
+      speechSpeaking;
+
+    if (anyAudioActive) {
+      if (paper && !activeClip && currentPiece) {
+        const sec = audioRef.current ? audioRef.current.currentTime : currentTimeRef.current;
+        playheadsRef.current[currentPiece.id] = sec;
+        const whole = Math.floor(sec);
+        lastSavedSecRef.current = whole;
+        writeProgress(paper.id, { i: idx, t: whole, score: scoreRef.current });
+      }
+      stopAllAudio();
+      setInlineNote("");
       return;
     }
-    if (audioRef.current.paused) {
-      audioRef.current
-        .play()
-        .then(() => {
-          setPlaying(true);
-          const myRun = runRef.current;
-          const tick = () => {
-            if (runRef.current !== myRun || !audioRef.current) return;
-            setCurrentTime(audioRef.current.currentTime);
-            if (!audioRef.current.paused && !audioRef.current.ended) {
-              rafRef.current = requestAnimationFrame(tick);
-            }
-          };
-          rafRef.current = requestAnimationFrame(tick);
-        })
-        .catch(() => {
-          setAudioFailed(true);
-        });
-    } else {
-      audioRef.current.pause();
-      setPlaying(false);
-      if (paper && !activeClip) {
-        const sec = Math.floor(audioRef.current.currentTime);
-        lastSavedSecRef.current = sec;
-        writeProgress(paper.id, { i: idx, t: sec, score: scoreRef.current });
-      }
-    }
-  }, [currentPiece, audioFailed, langLoading, activeClip, duration, paper, idx, playClip, announce, startQuiz, finishOrRematch, goTo]);
+
+    if (!currentPiece || audioFailed || langLoading) return;
+    const isMainChapter = !activeClip;
+    const localized =
+      isMainChapter && readLangRef.current !== "en-IN" ? activeLangClipRef.current : null;
+    const clipToPlay: ClipRef = localized
+      ? { text: localized.text, audio: localized.audio }
+      : activeClip || currentPiece;
+    const startSec =
+      isMainChapter && duration > 0 && currentTimeRef.current >= duration - 0.4
+        ? 0
+        : currentTimeRef.current;
+    const pieceAtStart = currentPiece;
+    const idxAtStart = idx;
+    playClip(
+      clipToPlay,
+      startSec,
+      localized ? localized.peaks : undefined,
+      localized ? localized.duration : undefined
+    ).then(async (finishedClip) => {
+      if (!finishedClip || !isMainChapter) return;
+      await handleMainChapterEnded(pieceAtStart, idxAtStart, playTokenRef.current);
+    });
+  }, [
+    playing,
+    podcastPlaying,
+    paper,
+    activeClip,
+    currentPiece,
+    idx,
+    stopAllAudio,
+    audioFailed,
+    langLoading,
+    duration,
+    playClip,
+    handleMainChapterEnded,
+  ]);
 
   const handleSeek = useCallback(
     (ratio: number) => {
@@ -1271,10 +1410,10 @@ function ReaderPageInner() {
 
   const handleHearGraph = useCallback(async () => {
     if (!currentPiece?.notes) return;
-    stopAudio();
-    const myRun = runRef.current;
-    await playGraphNotes(currentPiece.notes, announce, () => runRef.current !== myRun);
-  }, [currentPiece, stopAudio, announce]);
+    stopAllAudio();
+    const myToken = playTokenRef.current;
+    await playGraphNotes(currentPiece.notes, announce, () => playTokenRef.current !== myToken);
+  }, [currentPiece, stopAllAudio, announce]);
 
   const cycleSpeed = useCallback(() => {
     setSpeed((cur) => {
@@ -1297,10 +1436,7 @@ function ReaderPageInner() {
   }, [showToast]);
 
   const handleAudioGuide = useCallback(() => {
-    if (audioRef.current && !audioRef.current.paused) {
-      audioRef.current.pause();
-      setPlaying(false);
-    }
+    stopAllAudio();
     const title = paper?.title || "this paper";
     const total = paper?.pieces.length || 8;
     const section = currentPiece?.section || "Overview";
@@ -1317,23 +1453,51 @@ function ReaderPageInner() {
         // ignore speechSynthesis errors
       }
     }
-  }, [paper, currentPiece, idx, showToast]);
+  }, [paper, currentPiece, idx, showToast, stopAllAudio]);
 
-  const startPodcastPlayback = useCallback((url: string) => {
-    if (podcastAudioRef.current) {
-      podcastAudioRef.current.pause();
-      podcastAudioRef.current = null;
-    }
-    const a = new Audio(url);
-    a.playbackRate = speedRef.current;
-    a.volume = calmRef.current ? 0.65 : 1.0;
-    a.onended = () => setPodcastPlaying(false);
-    a.onerror = () => setPodcastPlaying(false);
-    podcastAudioRef.current = a;
-    a.play()
-      .then(() => setPodcastPlaying(true))
-      .catch(() => setPodcastPlaying(false));
-  }, []);
+  const startPodcastPlayback = useCallback(
+    (url: string) => {
+      stopAllAudio();
+      const myToken = playTokenRef.current;
+      const a = new Audio(url);
+      a.playbackRate = speedRef.current;
+      a.volume = calmRef.current ? 0.65 : 1.0;
+      a.onended = () => {
+        if (playTokenRef.current !== myToken) return;
+        disposeAudioEl(podcastAudioRef);
+        setPodcastPlaying(false);
+      };
+      a.onerror = () => {
+        if (playTokenRef.current !== myToken) return;
+        disposeAudioEl(podcastAudioRef);
+        setPodcastPlaying(false);
+      };
+      podcastAudioRef.current = a;
+      a.play()
+        .then(() => {
+          if (playTokenRef.current !== myToken || podcastAudioRef.current !== a) {
+            a.onended = null;
+            a.onerror = null;
+            try {
+              a.pause();
+              a.src = "";
+              a.load();
+            } catch {
+              // ignore
+            }
+            return;
+          }
+          setPodcastPlaying(true);
+        })
+        .catch(() => {
+          if (playTokenRef.current === myToken) {
+            disposeAudioEl(podcastAudioRef);
+            setPodcastPlaying(false);
+          }
+        });
+    },
+    [stopAllAudio]
+  );
 
   const togglePodcastPlay = useCallback(() => {
     if (!podcastAudioUrl) return;
@@ -1342,9 +1506,16 @@ function ReaderPageInner() {
       return;
     }
     if (podcastAudioRef.current.paused) {
-      podcastAudioRef.current
-        .play()
-        .then(() => setPodcastPlaying(true))
+      const myToken = playTokenRef.current;
+      const a = podcastAudioRef.current;
+      a.play()
+        .then(() => {
+          if (playTokenRef.current !== myToken || podcastAudioRef.current !== a) {
+            a.pause();
+            return;
+          }
+          setPodcastPlaying(true);
+        })
         .catch(() => setPodcastPlaying(false));
     } else {
       podcastAudioRef.current.pause();
@@ -1361,15 +1532,8 @@ function ReaderPageInner() {
     async (overrideLang?: string) => {
       if (!paper || !currentPiece || podcastLoading) return;
       const targetLang = overrideLang || podcastLang;
-      if (audioRef.current && !audioRef.current.paused) {
-        audioRef.current.pause();
-        setPlaying(false);
-      }
-      if (podcastAudioRef.current) {
-        podcastAudioRef.current.pause();
-        podcastAudioRef.current = null;
-        setPodcastPlaying(false);
-      }
+      stopAllAudio();
+      const myToken = playTokenRef.current;
       setPodcastLoading(true);
       setPodcastError("");
       setPodcastTurns([]);
@@ -1386,38 +1550,42 @@ function ReaderPageInner() {
             lang: targetLang,
           }),
         });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setPodcastError(
-          data.error || "Could not generate 2-host audio right now. Try again shortly."
-        );
-        return;
-      }
-      const turns: PodcastTurn[] = Array.isArray(data.turns)
-        ? data.turns.filter(
-            (t: unknown): t is PodcastTurn =>
-              Boolean(t) &&
-              typeof (t as PodcastTurn).name === "string" &&
-              typeof (t as PodcastTurn).text === "string"
-          )
-        : [];
-      setPodcastTurns(turns);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setPodcastError(
+            data.error || "Could not generate 2-host audio right now. Try again shortly."
+          );
+          return;
+        }
+        const turns: PodcastTurn[] = Array.isArray(data.turns)
+          ? data.turns.filter(
+              (t: unknown): t is PodcastTurn =>
+                Boolean(t) &&
+                typeof (t as PodcastTurn).name === "string" &&
+                typeof (t as PodcastTurn).text === "string"
+            )
+          : [];
+        setPodcastTurns(turns);
 
-      if (typeof data.audio === "string" && data.audio.trim()) {
-        const url = data.audio.startsWith("data:")
-          ? data.audio
-          : `data:audio/wav;base64,${data.audio}`;
-        setPodcastAudioUrl(url);
-        startPodcastPlayback(url);
+        if (typeof data.audio === "string" && data.audio.trim()) {
+          const url = data.audio.startsWith("data:")
+            ? data.audio
+            : `data:audio/wav;base64,${data.audio}`;
+          setPodcastAudioUrl(url);
+          if (playTokenRef.current === myToken) {
+            startPodcastPlayback(url);
+          }
+        }
+      } catch {
+        setPodcastError(
+          "2-Host Podcast runs when connected to the local Python server (python server.py)."
+        );
+      } finally {
+        setPodcastLoading(false);
       }
-    } catch {
-      setPodcastError(
-        "2-Host Podcast runs when connected to the local Python server (python server.py)."
-      );
-    } finally {
-      setPodcastLoading(false);
-    }
-  }, [paper, currentPiece, podcastLoading, podcastLang, startPodcastPlayback]);
+    },
+    [paper, currentPiece, podcastLoading, podcastLang, stopAllAudio, startPodcastPlayback]
+  );
 
   const handleCertaintyGuess = useCallback(
     (guess: CertaintyLevel) => {
@@ -1451,18 +1619,44 @@ function ReaderPageInner() {
     [currentPiece, paper, certaintyGuesses, announce]
   );
 
-  const playDoubtAudio = useCallback((url: string) => {
-    if (doubtAudioRef.current) {
-      doubtAudioRef.current.pause();
-      doubtAudioRef.current = null;
-    }
-    const a = new Audio(url);
-    a.playbackRate = speedRef.current;
-    doubtAudioRef.current = a;
-    a.play().catch(() => {
-      // ignore autoplay blocks
-    });
-  }, []);
+  const playDoubtAudio = useCallback(
+    (url: string) => {
+      stopAllAudio();
+      const myToken = playTokenRef.current;
+      const a = new Audio(url);
+      a.playbackRate = speedRef.current;
+      a.volume = calmRef.current ? 0.65 : 1.0;
+      a.onended = () => {
+        if (playTokenRef.current !== myToken) return;
+        disposeAudioEl(doubtAudioRef);
+      };
+      a.onerror = () => {
+        if (playTokenRef.current !== myToken) return;
+        disposeAudioEl(doubtAudioRef);
+      };
+      doubtAudioRef.current = a;
+      a.play()
+        .then(() => {
+          if (playTokenRef.current !== myToken || doubtAudioRef.current !== a) {
+            a.onended = null;
+            a.onerror = null;
+            try {
+              a.pause();
+              a.src = "";
+              a.load();
+            } catch {
+              // ignore
+            }
+          }
+        })
+        .catch(() => {
+          if (playTokenRef.current === myToken) {
+            disposeAudioEl(doubtAudioRef);
+          }
+        });
+    },
+    [stopAllAudio]
+  );
 
   const closeTour = useCallback(() => {
     setTourStep(null);
@@ -1530,15 +1724,8 @@ function ReaderPageInner() {
       const q = rawQuestion.trim().slice(0, 300);
       if (!q || doubtLoading) return;
 
-      // Pause main audio cleanly before answering
-      if (audioRef.current && !audioRef.current.paused) {
-        audioRef.current.pause();
-        setPlaying(false);
-      }
-      if (doubtAudioRef.current) {
-        doubtAudioRef.current.pause();
-        doubtAudioRef.current = null;
-      }
+      // Pause all audio cleanly before answering
+      stopAllAudio();
 
       setDoubtLoading(true);
       setDoubtError("");
@@ -1558,6 +1745,7 @@ function ReaderPageInner() {
             question: q,
             current: contextStr,
             calm: calmRef.current,
+            lang: readLangRef.current,
           }),
         });
         const data = await res.json().catch(() => ({}));
@@ -1604,7 +1792,7 @@ function ReaderPageInner() {
         setDoubtLoading(false);
       }
     },
-    [doubtLoading, paper, currentPiece, announce, playDoubtAudio]
+    [doubtLoading, paper, currentPiece, announce, playDoubtAudio, stopAllAudio]
   );
 
   const submitGrade = useCallback(async () => {
@@ -1624,6 +1812,7 @@ function ReaderPageInner() {
           check: checkQ,
           reply,
           calm: calmRef.current,
+          lang: readLangRef.current,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -1725,11 +1914,8 @@ function ReaderPageInner() {
       return;
     }
 
-    // Pause main paper audio cleanly before recording
-    if (audioRef.current && !audioRef.current.paused) {
-      audioRef.current.pause();
-      setPlaying(false);
-    }
+    // Stop all active audio cleanly before recording
+    stopAllAudio();
     setShortcutsOpen(false);
     setDrawerMode("doubt");
     setDoubtError("");
@@ -1766,7 +1952,7 @@ function ReaderPageInner() {
           const rec = new SpeechRec();
           rec.continuous = true;
           rec.interimResults = true;
-          rec.lang = "en-IN";
+          rec.lang = readLangRef.current;
           rec.onresult = (ev) => {
             const liveText = Array.from(ev.results)
               .map((r) => r[0]?.transcript || "")
@@ -1883,7 +2069,7 @@ function ReaderPageInner() {
       stream.getTracks().forEach((t) => t.stop());
       setDoubtError("Could not start voice recording — type your doubt instead.");
     }
-  }, [micBusy, doubtLoading, micRecording, stopSpeechRec, cleanupMic, announce, submitDoubt]);
+  }, [micBusy, doubtLoading, micRecording, stopSpeechRec, cleanupMic, announce, submitDoubt, stopAllAudio]);
 
   // Keyboard map: ArrowLeft/ArrowRight + full web/index.html parity + 1/2/3 Pakka ya kachcha + A doubt + M mic + ? shortcuts
   useEffect(() => {
@@ -2103,6 +2289,8 @@ function ReaderPageInner() {
   const overallProgress = totalIdeas > 0 ? (idx + 1) / totalIdeas : 0;
   const paperTitle = paper?.title || "Attention Is All You Need";
   const paperMeta = getPaperMetaLabel(paperKey, isLive, paper?.id);
+  const copy = UI_COPY[readLang] || UI_COPY["en-IN"];
+  const originalPdfUrl = getOriginalPdfUrl(paper?.id || paperKey, paperMeta);
   const pickedCertainty = currentPiece ? certaintyGuesses[currentPiece.id] || null : null;
 
   return (
@@ -2197,7 +2385,20 @@ function ReaderPageInner() {
           aria-label="Paper outline"
         >
           <div className="shrink-0">
-            <p className="pp-meta m-0">{paperMeta}</p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="pp-meta m-0 truncate">{paperMeta}</p>
+              {originalPdfUrl && (
+                <a
+                  href={originalPdfUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className="text-[11px] font-semibold text-[#09090b] underline underline-offset-2 hover:opacity-70 shrink-0"
+                >
+                  {copy.originalPdf}
+                </a>
+              )}
+            </div>
             <h2 className="pp-serif text-[25px] leading-[1.08] text-[#09090b] mt-2 mb-0">
               {paperTitle}
             </h2>
@@ -2502,7 +2703,7 @@ function ReaderPageInner() {
                         onClick={handleForward}
                         className="bg-transparent border-0 p-0 cursor-pointer font-semibold text-[#09090b] hover:opacity-70"
                       >
-                        Aage badho
+                        {copy.next}
                       </button>
                       <button
                         type="button"
@@ -2683,7 +2884,7 @@ function ReaderPageInner() {
                 {sentences.slice(1, 3).join("") ||
                   "That is slow, and it forgets. By the time the model reaches the end of a long sentence, the beginning has been squeezed through every step in between."}{" "}
                 <strong className="text-[#09090b] font-semibold">
-                  Tap any line to hear why it mattered.
+                  {copy.tapHint}
                 </strong>
               </p>
 
@@ -2819,7 +3020,7 @@ function ReaderPageInner() {
                   onClick={handleForward}
                   className="px-5 py-2.5 rounded-[10px] bg-[#09090b] text-[#fdf9ef] pp-serif text-[16px] border-[1.5px] border-[#09090b] cursor-pointer"
                 >
-                  Aage badho
+                  {copy.next}
                 </button>
                 <button
                   type="button"
@@ -2829,7 +3030,7 @@ function ReaderPageInner() {
                   }}
                   className="px-5 py-2.5 rounded-[10px] bg-transparent text-[#09090b] pp-serif text-[16px] border-[1.5px] border-[#09090b] cursor-pointer"
                 >
-                  Samjha nahi
+                  {copy.samjhaNahi}
                 </button>
                 <button
                   type="button"
@@ -2840,7 +3041,7 @@ function ReaderPageInner() {
                   }}
                   className="px-5 py-2.5 rounded-[10px] bg-transparent text-[#09090b] pp-serif text-[16px] border-[1.5px] border-[#09090b] cursor-pointer"
                 >
-                  Ask a doubt
+                  {copy.askDoubt}
                 </button>
                 <button
                   type="button"
@@ -2851,7 +3052,7 @@ function ReaderPageInner() {
                   }}
                   className="px-5 py-2.5 rounded-[10px] bg-transparent text-[#09090b] pp-serif text-[16px] border-[1.5px] border-[#09090b] cursor-pointer"
                 >
-                  2-Host Podcast
+                  {copy.podcast}
                 </button>
                 <button
                   type="button"
@@ -2866,7 +3067,7 @@ function ReaderPageInner() {
                   className="px-5 py-2.5 rounded-[10px] bg-[#ffe083] text-[#09090b] pp-serif text-[16px] border-[1.5px] border-[#09090b] cursor-pointer hover:bg-[#d5ee84] transition-colors"
                   style={{ boxShadow: "0 3px 0 #09090b" }}
                 >
-                  Visual Flashcard
+                  {copy.flashcard}
                 </button>
               </div>
 
@@ -2913,7 +3114,7 @@ function ReaderPageInner() {
                       : "bg-transparent text-[#09090b] hover:bg-[#09090b]/8"
                   }`}
                 >
-                  Ask a doubt
+                  {copy.askDoubt}
                 </button>
                 <button
                   type="button"
@@ -2926,7 +3127,7 @@ function ReaderPageInner() {
                       : "bg-transparent text-[#09090b] hover:bg-[#09090b]/8"
                   }`}
                 >
-                  2-Host Podcast
+                  {copy.podcast}
                 </button>
               </div>
               <button
@@ -2952,7 +3153,7 @@ function ReaderPageInner() {
                   </p>
 
                   <div className="mt-3.5 flex flex-wrap gap-2">
-                    {DOUBT_CHIPS.map((chip) => (
+                    {[copy.starter1, copy.starter2].map((chip) => (
                       <button
                         key={chip}
                         type="button"
@@ -2980,7 +3181,7 @@ function ReaderPageInner() {
                         type="text"
                         value={doubtInput}
                         onChange={(e) => setDoubtInput(e.target.value)}
-                        placeholder="Is chapter ke baare mein koi bhi sawaal pucho…"
+                        placeholder={copy.doubtPlaceholder}
                         aria-label="Type your doubt"
                         maxLength={300}
                         autoFocus
@@ -2991,7 +3192,7 @@ function ReaderPageInner() {
                         disabled={doubtLoading || micBusy || !doubtInput.trim()}
                         className="px-4 py-2 rounded-[10px] bg-[#09090b] text-[#fdf9ef] border-[1.5px] border-[#09090b] pp-serif text-[14px] cursor-pointer shrink-0 disabled:opacity-45"
                       >
-                        {doubtLoading ? "Soch raha…" : "Pucho"}
+                        {doubtLoading ? "…" : copy.askBtn}
                       </button>
                     </div>
                     <div className="flex items-center justify-between gap-2">
@@ -3012,7 +3213,7 @@ function ReaderPageInner() {
                             className="w-2 h-2 rounded-full bg-[#ffe083] motion-safe:animate-pulse shrink-0"
                           />
                         )}
-                        <span>{micRecording ? "Stop & send (M)" : "Speak (M)"}</span>
+                        <span>{micRecording ? copy.stopSendBtn : copy.speakBtn}</span>
                       </button>
                       {micBusy && (
                         <span
@@ -3152,7 +3353,7 @@ function ReaderPageInner() {
                               disabled={gradeLoading || !checkInput.trim()}
                               className="px-3.5 py-2 rounded-[10px] bg-[#09090b] text-[#fdf9ef] border-[1.5px] border-[#09090b] text-[12.5px] font-semibold cursor-pointer shrink-0 disabled:opacity-45"
                             >
-                              {gradeLoading ? "…" : "Check reply"}
+                              {gradeLoading ? "…" : copy.checkReplyBtn}
                             </button>
                           </form>
 
@@ -3233,11 +3434,8 @@ function ReaderPageInner() {
                           onClick={() => {
                             setPodcastLang(lang.code);
                             setPodcastError("");
-                            if (podcastAudioRef.current) {
-                              podcastAudioRef.current.pause();
-                              podcastAudioRef.current = null;
-                              setPodcastPlaying(false);
-                            }
+                            disposeAudioEl(podcastAudioRef);
+                            setPodcastPlaying(false);
                             if (podcastTurns.length > 0 && lang.code !== podcastLang) {
                               generatePodcast(lang.code);
                             }

@@ -1212,11 +1212,12 @@ class Handler(SimpleHTTPRequestHandler):
             return
         try:
             calm = body.get("calm") is True
+            lang = field(body, "lang", 16, False) or "en-IN"
             if route == "/api/ask":
-                args = (field(body, "question", 300), field(body, "current", 800, False), calm)
+                args = (field(body, "question", 300), field(body, "current", 800, False), calm, lang)
                 work = lambda: doubt.ask(*args)
             elif route == "/api/grade":
-                args = (field(body, "check", 250), field(body, "reply", 300), calm)
+                args = (field(body, "check", 250), field(body, "reply", 300), calm, lang)
                 work = lambda: doubt.grade(*args)
             else:
                 mime = field(body, "mime", 60).split(";")[0]
