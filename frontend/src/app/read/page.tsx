@@ -22,6 +22,7 @@ import {
   readPrefs,
   readProgress,
   SPEEDS,
+  spokenWeight,
   splitSentences,
   writePrefs,
   writeProgress,
@@ -2296,19 +2297,20 @@ function ReaderPageInner() {
   const activeLangMeta = READ_LANGS.find((l) => l.code === readLang) || READ_LANGS[0];
   const sentences = useMemo(() => splitSentences(displayedText), [displayedText]);
 
-  // Compute real speech-weighted progress [0..1] using decoded 200-bin audio peaks so pauses
-  // don't race ahead of the voice and every word highlights in lockstep with real speech.
+  // Compute true spoken-time progress [0..1] using a voice-activity gate on decoded 200-bin audio peaks:
+  // soft and loud spoken words advance at equal steady speed (1.0), while pauses/silence barely move (0.04).
   const progress = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
   const speechProgress = useMemo(() => {
     if (duration <= 0 || currentTime <= 0) return 0;
     if (progress >= 1) return 1;
     if (!clipPeaks || clipPeaks.length < 10) return progress;
     const n = clipPeaks.length;
-    // Floor slightly above 0 so silence still moves gently, but active speech carries the weight
     let totalW = 0;
     const cum = new Float64Array(n + 1);
     for (let i = 0; i < n; i++) {
-      const w = clipPeaks[i] > 0.08 ? 0.25 + clipPeaks[i] : 0.06;
+      const p = clipPeaks[i];
+      // Voice-activity gate: active speech = 1.0 regardless of loudness; breath/silence = 0.04
+      const w = p > 0.09 ? 1.0 : p > 0.05 ? 0.35 : 0.04;
       totalW += w;
       cum[i + 1] = totalW;
     }
@@ -2320,13 +2322,13 @@ function ReaderPageInner() {
     return Math.max(0, Math.min(1, val / totalW));
   }, [clipPeaks, progress, duration, currentTime]);
 
-  // Determine active sentence + exact word progress within that sentence from speechProgress
+  // Determine active sentence + exact word progress using spoken phonetic weights (Indic-matra & acronym aware)
   const { headlineIdx, sentenceWordProgress } = useMemo(() => {
     if (!sentences.length) return { headlineIdx: 0, sentenceWordProgress: 0 };
     if (currentTime <= 0 || duration <= 0) {
       return { headlineIdx: 0, sentenceWordProgress: 0 };
     }
-    const sizes = sentences.map((s) => Math.max(1, s.trim().length));
+    const sizes = sentences.map((s) => spokenWeight(s));
     const total = sizes.reduce((a, b) => a + b, 0);
     let target = speechProgress * total;
     for (let i = 0; i < sizes.length; i++) {
@@ -2352,23 +2354,24 @@ function ReaderPageInner() {
     return out.length > 0 ? out : [headlineSentence];
   }, [headlineSentence]);
 
-  // Flatten clauses into individual words (preserving clause index for Line Tap)
+  // Flatten clauses into individual words weighted by spoken syllable duration (not raw UTF-16 length)
   const headlineWords = useMemo(() => {
-    const tokens: { text: string; clauseIdx: number; startRatio: number; endRatio: number }[] = [];
-    const totalChars = Math.max(1, headlineSentence.trim().length);
-    let cursor = 0;
+    const rawTokens: { text: string; clauseIdx: number; weight: number }[] = [];
     headlineClauses.forEach((clause, cIdx) => {
       const parts = clause.match(/\S+\s*/g) || [clause];
       for (const word of parts) {
-        const len = Math.max(1, word.trim().length);
-        const startRatio = cursor / totalChars;
-        cursor += len;
-        const endRatio = Math.min(1, cursor / totalChars);
-        tokens.push({ text: word, clauseIdx: cIdx, startRatio, endRatio });
+        rawTokens.push({ text: word, clauseIdx: cIdx, weight: spokenWeight(word) });
       }
     });
-    return tokens;
-  }, [headlineClauses, headlineSentence]);
+    const totalW = Math.max(1, rawTokens.reduce((sum, t) => sum + t.weight, 0));
+    let cursor = 0;
+    return rawTokens.map((tok) => {
+      const startRatio = cursor / totalW;
+      cursor += tok.weight;
+      const endRatio = Math.min(1, cursor / totalW);
+      return { text: tok.text, clauseIdx: tok.clauseIdx, startRatio, endRatio };
+    });
+  }, [headlineClauses]);
 
   const totalSec = useMemo(() => {
     if (!paper || !peaksData) return 360;

@@ -65,9 +65,56 @@ export type PrefsState = {
 
 export const SPEEDS = [0.8, 1, 1.2, 1.5] as const;
 
+// Combining vowel signs / matras / viramas across Devanagari, Bengali, Tamil, Telugu
+// have zero standalone duration when estimating spoken syllable length.
+const INDIC_COMBINING_RE = /[\u0900-\u0903\u093A-\u094F\u0951-\u0957\u0981-\u0983\u09BC-\u09CD\u0B82\u0BBE-\u0BCD\u0C00-\u0C04\u0C3E-\u0C4D]/g;
+
+export function spokenWeight(text: string): number {
+  const s = (text || "").trim();
+  if (!s) return 0;
+  // Strip combining marks so Devanagari/Tamil/Telugu/Bengali words don't over-count UTF-16 length.
+  const base = s.replace(INDIC_COMBINING_RE, "");
+  let w = 0;
+  const words = base.split(/\s+/).filter(Boolean);
+  for (const word of words) {
+    const clean = word.replace(/[.,!?;:।॥"'()…\-–—]+/g, "");
+    if (/^[A-Z]{2,5}$/.test(clean)) {
+      // Spelled-out acronyms (GPT, GPU, LLM, NLP) take ~1.6x longer per letter
+      w += clean.length * 1.6;
+    } else if (/^\d+(?:\.\d+)?$/.test(clean)) {
+      w += Math.max(2.5, clean.length * 1.4);
+    } else {
+      w += Math.max(1.2, clean.length * 0.9);
+    }
+    if (word.includes("...") || word.includes("…")) w += 1.6;
+    else if (/[.,!?;:।॥]$/.test(word)) w += 0.9;
+  }
+  return Math.max(1, w);
+}
+
 export function splitSentences(text: string): string[] {
-  const m = text.match(/[^.!?।]+[.!?।]+["”’]?\s*|.+$/g);
-  return m && m.length > 0 ? m : [text];
+  const norm = (text || "")
+    .replace(/\s+/g, " ")
+    // Keep "..." attached to the sentence before or after without breaking the splitter
+    .replace(/([.!?।॥])\s*(?:\.\.\.|…)\s*/g, "$1 ")
+    .trim();
+  if (!norm) return [];
+  const raw = norm
+    .split(/(?<=[.!?।॥]["”’]?)\s+/)
+    .map((s) => s.replace(/^(?:\.\.\.|…)\s*/, "").trim())
+    .filter(Boolean);
+  // Merge tiny 1-2 word fragments (e.g. "Okay." or "Wait!") with the next sentence so the
+  // headline never flashes for 0.4s and feels calm and readable.
+  const out: string[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const cur = raw[i];
+    if (cur.length < 18 && i + 1 < raw.length) {
+      raw[i + 1] = `${cur} ${raw[i + 1]}`;
+    } else {
+      out.push(cur);
+    }
+  }
+  return out.length > 0 ? out : [norm];
 }
 
 /**
