@@ -540,7 +540,7 @@ def _generate_read_lang(
     cache_key = hashlib.sha256(
         json.dumps(
             {
-                "v": 7,
+                "v": 8,
                 "title": title,
                 "section": section,
                 "text": text,
@@ -564,69 +564,54 @@ def _generate_read_lang(
         except (OSError, ValueError):
             pass
 
-    # Episode narrative arc (inspired by Two Minute Papers, NotebookLM, KukuFM):
-    # Each chapter plays a distinct story role so it NEVER sounds like the same template repeated 6 times.
+    # Natural Documentary / Storyteller Narrative Arc (zero robotic boilerplate):
     if piece_index == 0:
         arc_role = (
-            f"CHAPTER 1 OF {total_pieces} (WARM COLD OPEN): Start with a genuinely warm, welcoming human intro — "
-            f"like 'Hey there, I am {host_name}, and today we are diving into {title}...' — "
-            "then smoothly flow into the first big discovery with warmth and curiosity."
+            f"OPENING BEAT (1 of {total_pieces}): Welcome the listener warmly and naturally in 1 short line "
+            f"('Hey there, I am {host_name}, and this is the story behind {title}...'), then pull them straight into "
+            "why this paper mattered."
         )
     elif piece_index >= max(1, total_pieces - 1):
         arc_role = (
-            f"FINAL CHAPTER ({piece_index + 1} OF {total_pieces} — THE MIC-DROP FINALE): "
-            "Deliver this final insight and wrap up the whole paper with a memorable, satisfying takeaway like a great YouTube/podcast finale. "
-            "Do NOT re-introduce yourself or repeat the paper title."
+            f"CLOSING BEAT ({piece_index + 1} of {total_pieces}): Land the final idea cleanly and leave the listener "
+            "with one sharp, memorable takeaway. Do NOT re-introduce yourself or repeat the title."
         )
     else:
-        bridges = [
-            "Open with a natural curiosity bridge ('Okay, so why was everyone stuck before this?' or 'Now here is where it gets interesting...')",
-            "Open with a sharp twist ('Wait... here is the clever trick they pulled...')",
-            "Open with a conversational check-in ('Alright, let us peek under the hood for a second...')",
-            "Open with a skeptical friend's question ('Sounds cool, right? But does it actually hold up?')",
-        ]
-        bridge_hint = bridges[(piece_index - 1) % len(bridges)]
         arc_role = (
-            f"CHAPTER {piece_index + 1} OF {total_pieces} (STORY CONTINUATION): {bridge_hint}. "
-            "Do NOT re-introduce yourself, do NOT repeat the paper title, do NOT start with robotic 'In Section X', "
-            "and do NOT force 'Here is my example' if the idea already paints a vivid picture."
+            f"CONTINUATION BEAT ({piece_index + 1} of {total_pieces}): Continue the story seamlessly from the previous idea. "
+            "Do NOT re-introduce yourself, do NOT repeat the paper title, do NOT say 'In Section X', "
+            "and do NOT say 'Here is my example'."
         )
 
     certainty_guidance = {
-        "pakka": "Weave in naturally (NOT robotically at word 1 every time!) that the authors actually measured/proved this (e.g. 'ये पक्का है, they measured this' or 'the numbers back this up').",
-        "lagta_hai": "Weave in naturally that the authors are hedging or suspecting this — NOT claiming hard proof (e.g. 'उन्हें लगता है, it is still their hunch' or 'they only suspect this').",
-        "proof_kahan": "Pause and point out warmly that the paper states this without showing proof here (e.g. 'रुको, proof कहाँ है? They do not actually test this part here').",
+        "pakka": "Show naturally inside the story that the authors actually tested and measured this — NEVER paste a boilerplate phrase like 'ये पक्का है, they measured this'.",
+        "lagta_hai": "Convey naturally that this is the authors' hypothesis or hunch, not hard proof — NEVER paste a boilerplate tag.",
+        "proof_kahan": "Note calmly and naturally that the paper states this without showing a direct experiment for it here.",
     }.get(certainty_level or "", "")
 
-    chill_extra = (
-        "\nHIGH-RETENTION STORYTELLING STYLE (Two Minute Papers / NotebookLM / Kuku FM):\n"
-        "- Sound like a brilliant, enthusiastic friend telling a story — NEVER like someone reading bullet points or an abstract.\n"
-        "- Win the first 3 seconds with a vivid pattern interrupt or relatable thought.\n"
-        "- Structure into 3 crisp conversational beats: (1) fresh hook/bridge, (2) clear core insight, (3) memorable punchline.\n"
-        "- Use short rhythmic spoken sentences, '...' right before a reveal, and zero stiff words ('Furthermore', 'In this section', 'Additionally').\n"
-        if vibe_mode == "chill"
-        else ""
-    )
     sys_prompt = (
-        f"You are {host_name}, a sharp, warm Indian audio-show host narrating an episode in {prof['name']} ({prof['native_label']}).\n"
+        f"You are {host_name}, a calm, grounded, deeply engaging storyteller narrating a research paper in {prof['name']} ({prof['native_label']}).\n"
         f"STORY ROLE: {arc_role}\n"
-        f"{prof['style_rules']}{chill_extra}\n"
-        "STRICT RULES:\n"
+        f"{prof['style_rules']}\n"
+        "STORYTELLING CRAFT:\n"
+        "- Tell it like a quiet, gripping story to a smart friend sitting beside you — NEVER like an ad, NEVER like a hyped YouTuber, NEVER like someone reading bullet points.\n"
+        "- Zero boilerplate phrases (NEVER say 'ये पक्का है, they measured this', 'Here is my example:', 'In this section', 'Furthermore').\n"
+        "- Every sentence should flow naturally into the next with human rhythm and clear, concrete images.\n"
         f"{('- ' + certainty_guidance + chr(10)) if certainty_guidance else ''}"
-        "- Keep it crisp, magnetic, and strictly under 410 characters total.\n"
-        "- Preserve ALL facts and numbers from the source; never invent any new number or fact.\n"
+        "STRICT RULES:\n"
+        "- Keep it crisp and strictly under 390 characters total so it plays in one seamless studio take.\n"
+        "- Preserve ALL real facts and numbers from the source; never invent any number or claim.\n"
         "- NO symbols (= + * / % [ ] < > # _ ^), NO citations, NO markdown, NO URLs.\n"
-        "- Use commas for natural breath pauses and '...' before an important twist so syllable stress lands clearly.\n"
         "Reply with ONLY the spoken script text, nothing else."
     )
-    user_prompt = f"Paper: {title}\nSection: {section}\nIdea to weave into the story:\n{text[:900]}"
+    user_prompt = f"Paper: {title}\nSection: {section}\nSource idea:\n{text[:900]}"
 
     script = ""
     qa_meta = {"choice": "natural_spoken", "natural_prob": 1.0, "lint_issues": [], "audio_retried": False}
     messages = [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}]
     for attempt in range(3):
         try:
-            raw = sarvam.chat(messages, max_tokens=8000, temperature=0.45, cache_tag=f"readlang-v6-{lang}-{vibe_mode}-{piece_index}-{attempt}")
+            raw = sarvam.chat(messages, max_tokens=8000, temperature=0.45, cache_tag=f"readlang-v8-{lang}-{vibe_mode}-{piece_index}-{attempt}")
         except Exception:
             continue
         candidate = re.sub(r"[*_`#\[\]<>]", "", raw).strip()
@@ -665,18 +650,29 @@ def _generate_read_lang(
     expressive = is_expressive_model(model)
     limit = EXPRESSIVE_LIMIT if expressive else FLASH_LIMIT
 
-    # Zero-seam single-take synthesis (NotebookLM continuity principle):
-    # When a chapter fits in 1 expressive TTS request (<= 450 chars), synthesize it as ONE continuous
-    # studio take with warm steady timbre so there are ZERO splice breaks or pitch jumps,
-    # while upstream normalize_for_tts() ensures acronyms like "LoRA" are spoken smoothly as "Lora".
+    # Grounded, warm single-take synthesis (no over-energized <happy> hype on Simran):
     tts_script = normalize_for_tts(script)
-    base_pace = max(1.02, pros["pace"])
-    single_arc = {
-        "pace": min(1.08, round(base_pace + 0.04, 2)) if vibe_mode == "chill" else pros["pace"],
-        "pitch": 0.01 if vibe_mode == "chill" else pros["pitch"],
-        "loudness": 1.02 if not calm else 0.92,
-        "tag": "<happy>" if (vibe_mode == "chill" and not calm and piece_index == 0) else (pros["tag"] if not calm else ""),
-    }
+    if target_speaker == "simran_hi_conversation":
+        single_arc = {
+            "pace": 1.00 if not calm else 0.94,
+            "pitch": -0.04,  # calms Simran's natural high energy into a grounded, warm storyteller
+            "loudness": 0.98 if not calm else 0.90,
+            "tag": "",
+        }
+    elif target_speaker == "aparna_en_companion":
+        single_arc = {
+            "pace": 1.00 if not calm else 0.94,
+            "pitch": -0.02,
+            "loudness": 1.00 if not calm else 0.90,
+            "tag": "",
+        }
+    else:
+        single_arc = {
+            "pace": pros["pace"],
+            "pitch": pros["pitch"],
+            "loudness": 1.00 if not calm else 0.90,
+            "tag": "",
+        }
 
     def _synth_beat(beat_text: str, speaker_id: str, m_id: str, arc: dict) -> bytes:
         m_expr = is_expressive_model(m_id)
