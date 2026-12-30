@@ -103,9 +103,10 @@ body {
   margin: 0 auto;
   padding: 20px 32px 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px 14px;
 }
 
 /* Header pill toggles: Calm & Keys */

@@ -599,13 +599,18 @@ def _generate_read_lang(
     max_part = limit - len(tag)
     parts = split_sentences(script, max_part) if len(script) > max_part else [script]
 
-    def _synth_with_speaker(speaker_id: str) -> bytes:
+    def _synth_with_speaker(speaker_id: str, use_model: str | None = None) -> bytes:
+        m_id = use_model or model
+        m_expr = is_expressive_model(m_id)
+        m_tag = pros["tag"] if m_expr and pros["tag"] else ""
+        m_limit = EXPRESSIVE_LIMIT if m_expr else FLASH_LIMIT
+        m_parts = split_sentences(script, m_limit - len(m_tag)) if len(script) > (m_limit - len(m_tag)) else [script]
         clips = []
-        for p in parts:
+        for p in m_parts:
             body = {
-                "text": (tag + p) if tag else p,
+                "text": (m_tag + p) if m_tag else p,
                 "language_code": lang,
-                "model": model,
+                "model": m_id,
                 "speaker": speaker_id,
                 "pace": pros["pace"],
                 "pitch": pros["pitch"],
@@ -619,11 +624,20 @@ def _generate_read_lang(
         return clips[0] if len(clips) == 1 else join_wavs(clips, gap_ms=220)
 
     used_speaker = prof["speaker"]
-    try:
-        wav_bytes = _synth_with_speaker(used_speaker)
-    except Exception:
-        used_speaker = prof["fallback_speaker"]
-        wav_bytes = _synth_with_speaker(used_speaker)
+    wav_bytes = None
+    for cand_speaker, cand_model in (
+        (prof["speaker"], model),
+        (prof["fallback_speaker"], model),
+        ("aparna_en_companion", "bulbul:v4-flash"),
+    ):
+        try:
+            wav_bytes = _synth_with_speaker(cand_speaker, cand_model)
+            used_speaker = cand_speaker
+            break
+        except Exception:
+            continue
+    if wav_bytes is None:
+        raise RuntimeError("tts_failed")
 
     peaks, duration = _wav_peaks_and_duration(wav_bytes, bins=200)
     result = {
@@ -1098,7 +1112,7 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         route = urlsplit(self.path).path
         if route == "/api/health":
-            return self.reply(200, {"ask": bool(env("SARVAM_API_KEY"))})
+            return self.reply(200, {"ask": bool(env("SARVAM_API_KEY")), "model_configured": bool(env("SARVAM_TTS_MODEL"))})
         if route == "/api/papers":
             return self.reply(200, {"papers": list_papers()})
         if route == "/api/trending":
@@ -1151,13 +1165,15 @@ class Handler(SimpleHTTPRequestHandler):
                 print(f"/api/podcast failed: {type(e).__name__}", flush=True)
                 return self.reply(502, {"error": "Could not generate 2-host podcast right now."})
         if route == "/api/read-lang":
+            if not env("SARVAM_API_KEY"):
+                return self.reply(503, {"error": "SARVAM_API_KEY is not configured on this server — using English/Hinglish."})
             body = self._read_json_body(MAX_BODY)
             if body is None:
                 return
             try:
                 title = field(body, "title", 180)
                 section = field(body, "section", 120, False) or "Main idea"
-                text = field(body, "text", 1200)
+                text = field(body, "text", 2500)
                 lang = field(body, "lang", 16)
                 certainty = field(body, "certainty_level", 24, False) or None
                 calm = body.get("calm") is True
