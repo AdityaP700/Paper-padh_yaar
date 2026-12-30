@@ -273,9 +273,12 @@ TTS_PRONUNCIATION_MAP = [
 ]
 
 
-def normalize_for_tts(text: str) -> str:
+def normalize_for_tts(text: str, tts_lang: str = "en-IN") -> str:
     """Apply pronunciation-safe normalizations only to the string sent to TTS (UI keeps original spelling)."""
     out = text or ""
+    # In Hindi TTS (hi-IN), Devanagari phonetic 'लोरा' prevents 'LoRA'/'Lora' from being misread as 'Sara' or spelled out.
+    if tts_lang == "hi-IN":
+        out = re.sub(r"\b(?:LoRA|LORA|Lora)\b", "लोरा", out)
     for pat, repl in TTS_PRONUNCIATION_MAP:
         out = pat.sub(repl, out)
     return out

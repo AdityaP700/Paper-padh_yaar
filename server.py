@@ -22,7 +22,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from app import doubt, sarvam
+from app import doubt, gemini, sarvam
 from app.config import DATA, ROOT, env, paper_dir
 from app.languages import (
     LANG_PROFILES,
@@ -540,7 +540,7 @@ def _generate_read_lang(
     cache_key = hashlib.sha256(
         json.dumps(
             {
-                "v": 8,
+                "v": 9,
                 "title": title,
                 "section": section,
                 "text": text,
@@ -552,6 +552,7 @@ def _generate_read_lang(
                 "calm": calm,
                 "model": model,
                 "speaker": target_speaker,
+                "writer": "gemini" if gemini.available() else "sarvam",
             },
             sort_keys=True,
         ).encode()
@@ -564,56 +565,70 @@ def _generate_read_lang(
         except (OSError, ValueError):
             pass
 
-    # Natural Documentary / Storyteller Narrative Arc (zero robotic boilerplate):
+    # Comprehensive Storyteller Prompt (modeled after NotebookLM + Veritasium + Kuku FM):
     if piece_index == 0:
         arc_role = (
-            f"OPENING BEAT (1 of {total_pieces}): Welcome the listener warmly and naturally in 1 short line "
-            f"('Hey there, I am {host_name}, and this is the story behind {title}...'), then pull them straight into "
-            "why this paper mattered."
+            f"OPENING BEAT (1 of {total_pieces}): Open with a warm, effortless human greeting — "
+            f"like 'Hey there, I am {host_name}, and today we are getting into {title}...' — "
+            "then pull the listener straight into the core tension or breakthrough of the paper."
         )
     elif piece_index >= max(1, total_pieces - 1):
         arc_role = (
-            f"CLOSING BEAT ({piece_index + 1} of {total_pieces}): Land the final idea cleanly and leave the listener "
-            "with one sharp, memorable takeaway. Do NOT re-introduce yourself or repeat the title."
+            f"CLOSING BEAT ({piece_index + 1} of {total_pieces}): Land this final point smoothly and leave the listener "
+            "with one clean, memorable takeaway. Do NOT re-introduce yourself or repeat the paper title."
         )
     else:
         arc_role = (
-            f"CONTINUATION BEAT ({piece_index + 1} of {total_pieces}): Continue the story seamlessly from the previous idea. "
+            f"CONTINUATION BEAT ({piece_index + 1} of {total_pieces}): Pick up the story naturally from the last beat. "
             "Do NOT re-introduce yourself, do NOT repeat the paper title, do NOT say 'In Section X', "
-            "and do NOT say 'Here is my example'."
+            "and do NOT use template openers."
         )
 
     certainty_guidance = {
-        "pakka": "Show naturally inside the story that the authors actually tested and measured this — NEVER paste a boilerplate phrase like 'ये पक्का है, they measured this'.",
-        "lagta_hai": "Convey naturally that this is the authors' hypothesis or hunch, not hard proof — NEVER paste a boilerplate tag.",
-        "proof_kahan": "Note calmly and naturally that the paper states this without showing a direct experiment for it here.",
+        "pakka": "Convey organically inside the story that the authors actually tested and measured this in experiments — NEVER paste a canned tagline like 'ये पक्का है, they measured this'.",
+        "lagta_hai": "Convey organically that this is the authors' hypothesis or hunch rather than hard proof — NEVER paste a canned tagline.",
+        "proof_kahan": "Note calmly and naturally that the paper states this without running a direct experiment for it here.",
     }.get(certainty_level or "", "")
 
-    sys_prompt = (
-        f"You are {host_name}, a calm, grounded, deeply engaging storyteller narrating a research paper in {prof['name']} ({prof['native_label']}).\n"
-        f"STORY ROLE: {arc_role}\n"
-        f"{prof['style_rules']}\n"
-        "STORYTELLING CRAFT:\n"
-        "- Tell it like a quiet, gripping story to a smart friend sitting beside you — NEVER like an ad, NEVER like a hyped YouTuber, NEVER like someone reading bullet points.\n"
-        "- Zero boilerplate phrases (NEVER say 'ये पक्का है, they measured this', 'Here is my example:', 'In this section', 'Furthermore').\n"
-        "- Every sentence should flow naturally into the next with human rhythm and clear, concrete images.\n"
-        f"{('- ' + certainty_guidance + chr(10)) if certainty_guidance else ''}"
-        "STRICT RULES:\n"
-        "- Keep it crisp and strictly under 390 characters total so it plays in one seamless studio take.\n"
-        "- Preserve ALL real facts and numbers from the source; never invent any number or claim.\n"
-        "- NO symbols (= + * / % [ ] < > # _ ^), NO citations, NO markdown, NO URLs.\n"
-        "Reply with ONLY the spoken script text, nothing else."
+    lang_naturalness = (
+        "Write in natural, effortless spoken Hinglish (Hindi in Devanagari, English technical/everyday words in Latin script) — "
+        "the exact way an IIT/college senior actually talks to a friend over chai. NEVER write stiff literal Hindi translations like 'लेखकों ने ... को मापा' or 'यह result दिखाता है'."
+        if (lang == "en-IN" and vibe_mode == "chill")
+        else prof["style_rules"]
     )
-    user_prompt = f"Paper: {title}\nSection: {section}\nSource idea:\n{text[:900]}"
+
+    sys_prompt = (
+        f"You are {host_name}, an acclaimed Indian audio storyteller (think NotebookLM meets Veritasium meets late-night Kuku FM) "
+        f"turning a research paper into an effortless spoken story in {prof['name']} ({prof['native_label']}).\n\n"
+        f"STORY ROLE:\n{arc_role}\n\n"
+        f"LANGUAGE & VOICE:\n{lang_naturalness}\n\n"
+        "CRAFT PRINCIPLES (CRITICAL):\n"
+        "1. NEVER sound like a summary, abstract read-out, or ad. Tell a human story with rhythm, contrast, and curiosity.\n"
+        "2. BANNED PHRASES: never write 'ये पक्का है, they measured this', 'Here is my example', 'In this section', 'Furthermore', 'Additionally', 'back this up', or stiff passive Hindi ('को मापा', 'दिखाता है').\n"
+        "3. Every sentence must be effortless to speak in one breath (8-16 words). Use commas for tiny pauses and '...' only once before a genuine twist.\n"
+        "4. Preserve EVERY real fact and number from the source idea; NEVER invent any number or claim.\n"
+        f"{('5. EVIDENCE TONE: ' + certainty_guidance + chr(10)) if certainty_guidance else ''}"
+        "6. LENGTH & FORMAT: Strictly 240 to 380 characters total (fits one seamless 20-26s take). NO symbols (= + * / % [ ] < > # _ ^), NO citations, NO markdown, NO URLs.\n\n"
+        "Reply with ONLY the final spoken script text, nothing else."
+    )
+    user_prompt = f"Paper: {title}\nSection: {section}\nSource idea to turn into a story:\n{text[:900]}"
 
     script = ""
-    qa_meta = {"choice": "natural_spoken", "natural_prob": 1.0, "lint_issues": [], "audio_retried": False}
+    qa_meta = {"choice": "natural_spoken", "natural_prob": 1.0, "lint_issues": [], "audio_retried": False, "writer": "gemini" if gemini.available() else "sarvam"}
     messages = [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}]
     for attempt in range(3):
         try:
-            raw = sarvam.chat(messages, max_tokens=8000, temperature=0.45, cache_tag=f"readlang-v8-{lang}-{vibe_mode}-{piece_index}-{attempt}")
+            if gemini.available():
+                extra_fix = "" if attempt == 0 else ("\n\nPrevious draft had issues — fix them: " + messages[-1]["content"])
+                raw = gemini.chat(sys_prompt, user_prompt + extra_fix, temperature=0.55, max_tokens=600, cache_tag=f"readlang-v9-{lang}-{vibe_mode}-{piece_index}-{attempt}")
+            else:
+                raw = sarvam.chat(messages, max_tokens=8000, temperature=0.45, cache_tag=f"readlang-v9-{lang}-{vibe_mode}-{piece_index}-{attempt}")
         except Exception:
-            continue
+            try:
+                raw = sarvam.chat(messages, max_tokens=8000, temperature=0.45, cache_tag=f"readlang-v9-fb-{lang}-{vibe_mode}-{piece_index}-{attempt}")
+                qa_meta["writer"] = "sarvam"
+            except Exception:
+                continue
         candidate = re.sub(r"[*_`#\[\]<>]", "", raw).strip()
         candidate = " ".join(candidate.split())
         if len(candidate) > 435:
@@ -644,14 +659,14 @@ def _generate_read_lang(
         ]
 
     if not script:
-        raise ValueError("empty multilingual script")
+        script = " ".join(text.split())[:410]
 
     from app.pipeline.speak import EXPRESSIVE_LIMIT, FLASH_LIMIT, is_expressive_model, join_wavs, split_sentences
     expressive = is_expressive_model(model)
     limit = EXPRESSIVE_LIMIT if expressive else FLASH_LIMIT
 
     # Grounded, warm single-take synthesis (no over-energized <happy> hype on Simran):
-    tts_script = normalize_for_tts(script)
+    tts_script = normalize_for_tts(script, tts_lang=tts_lang)
     if target_speaker == "simran_hi_conversation":
         single_arc = {
             "pace": 1.00 if not calm else 0.94,
