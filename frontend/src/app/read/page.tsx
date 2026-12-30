@@ -639,6 +639,8 @@ function ReaderPageInner() {
             text: targetPiece.text,
             lang,
             vibe: targetVibe,
+            piece_index: Math.max(0, targetPaper.pieces.findIndex((p) => p.id === targetPiece.id)),
+            total_pieces: targetPaper.pieces.length,
             certainty_level: targetPiece.certainty?.level || "",
             calm: isCalm,
           }),

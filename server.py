@@ -520,9 +520,11 @@ def _generate_read_lang(
     certainty_level: str | None = None,
     calm: bool = False,
     vibe: str = "classic",
+    piece_index: int = 0,
+    total_pieces: int = 6,
 ) -> dict:
-    """Adapt one paper chapter into natural speech with tuned prosody, optional Simran 3-beat chill vibe,
-    Prism self-healing QA, and acoustic hiss/stretch artifact auto-recovery."""
+    """Adapt one paper chapter into natural speech with tuned prosody, narrative episode arc,
+    optional Simran 3-beat hooked vibe, Prism self-healing QA, and acoustic artifact auto-recovery."""
     if lang not in SUPPORTED_READ_LANGS:
         raise ValueError("Unsupported language")
     vibe_mode = "chill" if vibe == "chill" else "classic"
@@ -530,19 +532,22 @@ def _generate_read_lang(
     pros = prosody_for(lang, certainty_level=certainty_level, calm=calm)
     model = env("SARVAM_TTS_MODEL", "bulbul:v4-flash")
 
-    # Simran (simran_hi_conversation) is the winning nonchalant Hinglish voice for Chill vibe.
+    # Simran (simran_hi_conversation) is the winning nonchalant Hinglish voice for Hooked/Chill vibe.
     target_speaker = "simran_hi_conversation" if (vibe_mode == "chill" and lang == "en-IN") else prof["speaker"]
     tts_lang = "hi-IN" if (vibe_mode == "chill" and lang == "en-IN") else lang
+    host_name = "Simran" if target_speaker == "simran_hi_conversation" else ("Aarya" if target_speaker == "aparna_en_companion" else prof["name"])
 
     cache_key = hashlib.sha256(
         json.dumps(
             {
-                "v": 5,
+                "v": 6,
                 "title": title,
                 "section": section,
                 "text": text,
                 "lang": lang,
                 "vibe": vibe_mode,
+                "piece_index": piece_index,
+                "total_pieces": total_pieces,
                 "certainty": certainty_level or "",
                 "calm": calm,
                 "model": model,
@@ -559,39 +564,70 @@ def _generate_read_lang(
         except (OSError, ValueError):
             pass
 
-    opener = prof["openers"].get(certainty_level or "", "")
-    opener_rule = (
-        f'- You MUST begin with this exact opening phrase: "{opener}"\n'
-        if opener
-        else ""
-    )
+    # Episode narrative arc (inspired by Two Minute Papers, NotebookLM, KukuFM):
+    # Each chapter plays a distinct story role so it NEVER sounds like the same template repeated 6 times.
+    if piece_index == 0:
+        arc_role = (
+            f"CHAPTER 1 OF {total_pieces} (THE COLD OPEN): Introduce yourself casually ('Hey, {host_name} here...') "
+            f"and hook the listener into what '{title}' is really about in 1 punchy breath, then deliver the first big discovery."
+        )
+    elif piece_index >= max(1, total_pieces - 1):
+        arc_role = (
+            f"FINAL CHAPTER ({piece_index + 1} OF {total_pieces} — THE MIC-DROP FINALE): "
+            "Deliver this final insight and wrap up the whole paper with a memorable, satisfying takeaway like a great YouTube/podcast finale. "
+            "Do NOT re-introduce yourself or repeat the paper title."
+        )
+    else:
+        bridges = [
+            "Open with a natural curiosity bridge ('Okay, so why was everyone stuck before this?' or 'Now here is where it gets interesting...')",
+            "Open with a sharp twist ('Wait... here is the clever trick they pulled...')",
+            "Open with a conversational check-in ('Alright, let us peek under the hood for a second...')",
+            "Open with a skeptical friend's question ('Sounds cool, right? But does it actually hold up?')",
+        ]
+        bridge_hint = bridges[(piece_index - 1) % len(bridges)]
+        arc_role = (
+            f"CHAPTER {piece_index + 1} OF {total_pieces} (STORY CONTINUATION): {bridge_hint}. "
+            "Do NOT re-introduce yourself, do NOT repeat the paper title, do NOT start with robotic 'In Section X', "
+            "and do NOT force 'Here is my example' if the idea already paints a vivid picture."
+        )
+
+    certainty_guidance = {
+        "pakka": "Weave in naturally (NOT robotically at word 1 every time!) that the authors actually measured/proved this (e.g. 'ये पक्का है, they measured this' or 'the numbers back this up').",
+        "lagta_hai": "Weave in naturally that the authors are hedging or suspecting this — NOT claiming hard proof (e.g. 'उन्हें लगता है, it is still their hunch' or 'they only suspect this').",
+        "proof_kahan": "Pause and point out warmly that the paper states this without showing proof here (e.g. 'रुको, proof कहाँ है? They do not actually test this part here').",
+    }.get(certainty_level or "", "")
+
     chill_extra = (
-        "\nHIGH-RETENTION HOOKED DELIVERY STYLE (Two Minute Papers / NotebookLM / Pocket FM psychology):\n"
-        "- Win the first 3 seconds with a sharp curiosity hook (pattern interrupt, surprising contrast, or bold question).\n"
-        "- Sound energetic, sharp, and effortlessly conversational — NEVER sluggish, NEVER like a textbook read-out.\n"
-        "- Structure into 3 crisp beats: (1) punchy curiosity hook, (2) clear 'cognitive speed bump' core insight, (3) vivid everyday punchline.\n"
-        "- Use short, rhythmic spoken sentences, '...' right before the twist, and zero stiff words like 'Furthermore' or 'In conclusion'.\n"
+        "\nHIGH-RETENTION STORYTELLING STYLE (Two Minute Papers / NotebookLM / Kuku FM):\n"
+        "- Sound like a brilliant, enthusiastic friend telling a story — NEVER like someone reading bullet points or an abstract.\n"
+        "- Win the first 3 seconds with a vivid pattern interrupt or relatable thought.\n"
+        "- Structure into 3 crisp conversational beats: (1) fresh hook/bridge, (2) clear core insight, (3) memorable punchline.\n"
+        "- Use short rhythmic spoken sentences, '...' right before a reveal, and zero stiff words ('Furthermore', 'In this section', 'Additionally').\n"
         if vibe_mode == "chill"
         else ""
     )
     sys_prompt = (
-        f"You are a warm Indian senior explaining one section of a research paper aloud in {prof['name']} ({prof['native_label']}).\n"
+        f"You are {host_name}, a sharp, warm Indian audio-show host narrating an episode in {prof['name']} ({prof['native_label']}).\n"
+        f"STORY ROLE: {arc_role}\n"
         f"{prof['style_rules']}{chill_extra}\n"
         "STRICT RULES:\n"
-        f"{opener_rule}"
-        "- Keep it crisp, warm, and strictly under 410 characters total so it plays cleanly.\n"
+        f"{('- ' + certainty_guidance + chr(10)) if certainty_guidance else ''}"
+        "- Keep it crisp, magnetic, and strictly under 410 characters total.\n"
         "- Preserve ALL facts and numbers from the source; never invent any new number or fact.\n"
         "- NO symbols (= + * / % [ ] < > # _ ^), NO citations, NO markdown, NO URLs.\n"
-        "- Use commas for natural breath pauses and '...' before an important takeaway so syllable stress lands clearly.\n"
+        "- Use commas for natural breath pauses and '...' before an important twist so syllable stress lands clearly.\n"
         "Reply with ONLY the spoken script text, nothing else."
     )
-    user_prompt = f"Paper: {title}\nSection: {section}\nSource explanation:\n{text[:900]}"
+    user_prompt = f"Paper: {title}\nSection: {section}\nIdea to weave into the story:\n{text[:900]}"
 
     script = ""
     qa_meta = {"choice": "natural_spoken", "natural_prob": 1.0, "lint_issues": [], "audio_retried": False}
     messages = [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}]
     for attempt in range(3):
-        raw = sarvam.chat(messages, max_tokens=8000, temperature=0.35, cache_tag=f"readlang-v4-{lang}-{vibe_mode}-{attempt}")
+        try:
+            raw = sarvam.chat(messages, max_tokens=8000, temperature=0.45, cache_tag=f"readlang-v6-{lang}-{vibe_mode}-{piece_index}-{attempt}")
+        except Exception:
+            continue
         candidate = re.sub(r"[*_`#\[\]<>]", "", raw).strip()
         candidate = " ".join(candidate.split())
         if len(candidate) > 435:
@@ -1263,6 +1299,8 @@ class Handler(SimpleHTTPRequestHandler):
                 certainty = field(body, "certainty_level", 24, False) or None
                 calm = body.get("calm") is True
                 vibe = field(body, "vibe", 16, False) or "classic"
+                piece_index = int(body.get("piece_index", 0) or 0)
+                total_pieces = max(1, int(body.get("total_pieces", 6) or 6))
                 if lang not in SUPPORTED_READ_LANGS:
                     raise ValueError("lang")
             except (ValueError, KeyError, TypeError):
@@ -1270,7 +1308,7 @@ class Handler(SimpleHTTPRequestHandler):
             if not allowed(self._client_id()):
                 return self.reply(429, {"error": "Limit reached for now. The paper still plays."})
             try:
-                return self.reply(200, _generate_read_lang(title, section, text, lang, certainty, calm, vibe))
+                return self.reply(200, _generate_read_lang(title, section, text, lang, certainty, calm, vibe, piece_index, total_pieces))
             except (Exception, SystemExit) as e:
                 print(f"/api/read-lang failed: {type(e).__name__}", flush=True)
                 return self.reply(502, {"error": "Could not generate audio in that language right now."})
