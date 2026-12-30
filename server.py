@@ -31,6 +31,7 @@ from app.languages import (
     get_lang_profile,
     prosody_for,
 )
+from app.language_qa import lint_naturalness, prism_naturalness
 from app.speakable import problems as speakable_problems
 
 FRONTEND_OUT = ROOT / "frontend" / "out"
@@ -570,23 +571,36 @@ def _generate_read_lang(
     user_prompt = f"Paper: {title}\nSection: {section}\nSource explanation:\n{text[:900]}"
 
     script = ""
+    qa_meta = {"choice": "natural_spoken", "natural_prob": 1.0, "lint_issues": []}
     messages = [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}]
-    for attempt in range(2):
-        raw = sarvam.chat(messages, max_tokens=8000, temperature=0.35, cache_tag=f"readlang-{lang}-{attempt}")
+    for attempt in range(3):
+        raw = sarvam.chat(messages, max_tokens=8000, temperature=0.35, cache_tag=f"readlang-v3-{lang}-{attempt}")
         candidate = re.sub(r"[*_`#\[\]<>]", "", raw).strip()
         candidate = " ".join(candidate.split())
         if len(candidate) > 435:
             cut = candidate[:435]
             end = max(cut.rfind(c) for c in ".?!।")
             candidate = cut[: end + 1] if end > 120 else cut.rsplit(" ", 1)[0] + "."
-        issues = speakable_problems(candidate, lang=lang)
-        if not issues:
+        issues = speakable_problems(candidate, lang=lang) + lint_naturalness(candidate, lang=lang)
+        prism_res = prism_naturalness(candidate, lang=lang) if not issues else {"choice": "pending", "natural_prob": 0.0, "passed": False}
+        qa_meta = {
+            "choice": prism_res["choice"],
+            "natural_prob": prism_res["natural_prob"],
+            "lint_issues": issues,
+        }
+        if not issues and prism_res["passed"]:
             script = candidate
             break
         script = candidate
+        fix_hints = list(issues)
+        if not prism_res["passed"] and prism_res["choice"] not in ("pending", "skipped"):
+            fix_hints.append(
+                f"Sarvam Prism rated this '{prism_res['choice']}' (natural={prism_res['natural_prob']}). "
+                "Rewrite in warmer, more idiomatic spoken cadence with concrete nouns and natural breath pauses."
+            )
         messages += [
             {"role": "assistant", "content": raw},
-            {"role": "user", "content": "Fix these issues and reply with ONLY the clean spoken text: " + "; ".join(issues)},
+            {"role": "user", "content": "Fix these issues and reply with ONLY the clean spoken text: " + "; ".join(fix_hints)},
         ]
 
     if not script:
@@ -654,6 +668,7 @@ def _generate_read_lang(
             "pitch": pros["pitch"],
             "emotion": pros["tag"] or "neutral",
         },
+        "qa": qa_meta,
     }
     try:
         cache_path.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
