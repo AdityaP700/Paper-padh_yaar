@@ -103,9 +103,10 @@ body {
   margin: 0 auto;
   padding: 20px 32px 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px 14px;
 }
 
 /* Header pill toggles: Calm & Keys */
@@ -308,6 +309,37 @@ body {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+/* Living 5-bar ink equalizer for Companion Voice Bar */
+@keyframes pp-eq-bar {
+  0%, 100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.pp-eq-bar {
+  width: 3px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--ink);
+  transform-origin: bottom center;
+  transform: scaleY(0.32);
+  transition: transform 220ms ease;
+}
+
+.pp-eq-bar-live {
+  animation: pp-eq-bar 820ms ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pp-eq-bar-live {
+    animation: none !important;
+    transform: scaleY(0.75);
+  }
 }
 
 /* Line-tap popover (desktop with tail; never replaces waveform bar) */
